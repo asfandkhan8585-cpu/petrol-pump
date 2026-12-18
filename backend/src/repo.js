@@ -15,6 +15,10 @@ const SCHEMA = [
      year int PRIMARY KEY,
      data jsonb NOT NULL,
      saved_at timestamptz NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS login_fails (
+     key text PRIMARY KEY,
+     n int NOT NULL,
+     until timestamptz NOT NULL)`,
   // Copy of what restore, reset and archive replacement overwrote. Never pruned automatically.
   `CREATE TABLE IF NOT EXISTS recovery (
      id bigserial PRIMARY KEY,
@@ -60,6 +64,20 @@ function createRepo(query) {
          WHERE id = 1 RETURNING rev::text AS rev`, [json, reason]);
       return rows[0].rev;
     },
+
+    // Wrong-password counters (per IP and global). A count only applies until `until`.
+    async failCount(key) {
+      const { rows } = await query('SELECT n FROM login_fails WHERE key = $1 AND until > now()', [key]);
+      return rows[0] ? rows[0].n : 0;
+    },
+    async addFail(key, lockMs) {
+      await query(
+        `INSERT INTO login_fails (key, n, until) VALUES ($1, 1, now() + $2::int * interval '1 millisecond')
+         ON CONFLICT (key) DO UPDATE SET
+           n = CASE WHEN login_fails.until > now() THEN login_fails.n + 1 ELSE 1 END,
+           until = now() + $2::int * interval '1 millisecond'`, [key, lockMs]);
+    },
+    async clearFails(key) { await query('DELETE FROM login_fails WHERE key = $1', [key]); },
 
     async listArchives() {
       const { rows } = await query('SELECT year FROM archives ORDER BY year');

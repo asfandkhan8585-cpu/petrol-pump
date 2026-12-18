@@ -10,10 +10,11 @@ supplier payables or the physical station layout.
 |---|---|
 | `book` | One row (`id = 1`): the whole live book as `jsonb` (the shape of the old `db.json`), its revision `rev` and `saved_at`. |
 | `archives` | One row per closed year: `{ meta, families }` exactly as the desktop `archive-YYYY.json` files. |
+| `login_fails` | Wrong-password counters per IP and overall, each valid for 15 minutes; shared by every serverless instance. |
 | `recovery` | Copy of whatever restore, reset or an archive replacement overwrote, with the reason and time. Never pruned automatically. |
 
 Tables are created, and the default book (hardware only, no business data) inserted,
-when the server starts. Startup also fills collections or settings that were added to
+once per server or serverless instance, on its first request. Startup also fills collections or settings that were added to
 `defaultDB()` after the stored book was saved. An invalid stored book stops startup
 instead of being replaced.
 

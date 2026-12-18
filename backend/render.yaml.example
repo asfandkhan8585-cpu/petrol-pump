@@ -1,3 +1,5 @@
+# Optional: host the API on Render instead of Vercel. Copy this file to the repo root as render.yaml first
+# (a root render.yaml makes Vercel treat the project as two services and refuse to deploy).
 # Render Blueprint for the FuelFlow API (Dashboard → New → Blueprint → pick this repo).
 # The database is NOT created here: Render's free Postgres is deleted after 30 days,
 # so use a free Neon or Supabase database and paste its URL as DATABASE_URL.

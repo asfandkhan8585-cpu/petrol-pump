@@ -1,0 +1,13 @@
+KamarMashaniFS_Data
+_data-backups
+release
+node_modules
+.claude
+.idea
+.junie
+.mcp.json
+skills-lock.json
+tests
+backend/test
+backend/render.yaml.example
+.env.local

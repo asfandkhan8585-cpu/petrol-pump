@@ -10,3 +10,6 @@ _data-backups/
 .idea/
 .junie/
 .claude/settings.local.json
+
+.vercel
+.env*

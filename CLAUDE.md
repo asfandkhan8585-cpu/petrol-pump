@@ -4,7 +4,7 @@
 
 This file is the authoritative technical and product guide for this repository. Read it before changing the application. It explains what FuelFlow is, how the station operates through it, where data lives, how the accounting and stock rules work, and which design decisions must be preserved.
 
-In December 2026 the owner moved FuelFlow from an offline Electron desktop app to a web application: a static frontend (Vercel or any static host) and a Node.js API with PostgreSQL (Render or any Node host), both on free tiers. The accounting, stock and workflow rules below did not change.
+In December 2026 the owner moved FuelFlow from an offline Electron desktop app to a web application: a static frontend plus a Node.js API on Vercel (the API runs as a serverless function) with PostgreSQL on Neon, all on free tiers. The accounting, stock and workflow rules below did not change.
 
 ## What this project is actually about
 
@@ -31,7 +31,7 @@ The following are deliberate current decisions:
 ## Technology and execution model
 
 - Frontend: plain JavaScript, HTML and CSS in `frontend/`, no framework and no build step.
-- Backend: Node.js 20+ `http` server in `backend/` with one dependency, `pg`.
+- Backend: Node.js 20+ API code in `backend/`, one dependency (`pg`). On Vercel it runs as the function `api/[...path].js`; `backend/server.js` runs the same code as a normal server (Render etc.).
 - Database: PostgreSQL. The live book is one `jsonb` row; closed years are one row each.
 - Auth: server-checked username/password, then an HMAC-signed bearer token (12 h) kept in `sessionStorage`.
 
@@ -40,9 +40,11 @@ The following are deliberate current decisions:
 - `frontend/index.html` — page shell: splash, login gate, sidebar, top bar, content mount, modal, toast.
 - `frontend/app.js` — the application and nearly all business logic: global state, views, forms, inventory and accounting rules, reports, archives, roles, login, routing, boot.
 - `frontend/api.js` — `window.api`: the same interface the desktop preload exposed (`getDB`, `saveDB`, `listArchives`, `loadArchive`, `writeArchive`, …) implemented with `fetch`. Holds the book revision and gzip-compresses large saves.
-- `frontend/config.js` — backend URL (`window.FUELFLOW_API`). Must be edited before deploying.
+- `frontend/config.js` — API address (`window.FUELFLOW_API`); empty = same site (`/api/...`), the Vercel setup.
+- `api/[...path].js` — Vercel serverless entry; `vercel.json` sets output folder, region `sin1`, headers; `.vercelignore` keeps data and tests out of uploads. Do not put a `render.yaml` in the repo root: Vercel then sees two services and refuses to deploy.
 - `frontend/styles.css` — complete visual system and layout.
-- `backend/server.js` — entry point: env checks, `pg` pool, startup with retry, HTTP server.
+- `backend/src/app.js` — builds repo + handler from env vars; lazy, retried table creation per process.
+- `backend/server.js` — standalone Node entry (not used on Vercel).
 - `backend/src/api.js` — routes, auth, login throttle, CORS, gzip.
 - `backend/src/repo.js` — all SQL: schema, book load/save with revision check, archives, recovery copies.
 - `backend/src/defaultdb.js` — `defaultDB()`: the real hardware topology, no business data.
@@ -50,7 +52,7 @@ The following are deliberate current decisions:
 - `backend/src/ownersecret.js` — owner-password encryption for backup files.
 - `backend/test/api.test.js` — API tests over HTTP against PGlite (in-process PostgreSQL).
 - `tests/` — accounting regression tests that run `frontend/app.js` in a Node `vm`.
-- `render.yaml` — Render Blueprint for the API.
+- `backend/render.yaml.example` — optional Render Blueprint (copy to the root to use it).
 - `KamarMashaniFS_Data/`, `_data-backups/`, `release/` — local leftovers of the desktop app, git-ignored. Never commit them.
 
 ## Development commands
@@ -72,7 +74,7 @@ Routes (all except health and login need the bearer token):
 | Route | Purpose |
 |---|---|
 | `GET /api/health` | wake check; also touches the database |
-| `POST /api/login` | `{user, pass}` → `{token}`; 5 wrong tries per IP (50 overall) lock for 15 min |
+| `POST /api/login` | `{user, pass}` → `{token}`; 5 wrong tries per IP (50 overall) lock for 15 min, counted in the `login_fails` table so all serverless instances share it |
 | `GET /api/db`, `PUT /api/db` | load `{rev, db}` / save `{rev, db}` |
 | `GET /api/backup`, `POST /api/restore`, `POST /api/reset` | backup download, restore, reset (with recovery copy) |
 | `GET /api/archives`, `GET/PUT /api/archives/:year` | archive index, read, write |
@@ -472,7 +474,7 @@ These are useful facts for future work, not authorization to change behavior:
 - Owner-password protection in backup files uses a key embedded in the code; it is obfuscation, not protection against someone with the source.
 - Concurrent edits from two PCs are not merged: the later save is refused and re-entered.
 - Archives and the live book are written in separate requests.
-- Free hosting sleeps when idle; the first visit afterwards waits for the server to wake.
+- Vercel free plan: request/response bodies up to about 4.5 MB; the free Neon database pauses when idle and wakes in under a second.
 - Workshop day books are operationally separate from cash/bank accounting until settlement.
 - Shift variance is currently report-only and does not adjust inventory.
 - The README may contain older descriptions that differ from current implementation; source behavior and this guide should be checked before relying on prose.
@@ -551,6 +553,7 @@ The app is now on the internet: keep server-side sign-in, input validation and t
 
 - Run `npm test`.
 - Check a stale revision is refused and the browser reloads the saved book.
+- After deploying, sign in on the live site, save, reload (the saved-session path), and send one gzip-compressed save: the serverless request path differs from a plain Node server.
 - Check restore/reset still write a recovery copy.
 - Run the full stack locally and sign in, record a sale, reload, and confirm the sale is there.
 

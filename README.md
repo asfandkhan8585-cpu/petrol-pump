@@ -5,10 +5,14 @@ browser on any PC. The data lives in a **PostgreSQL** database behind a small No
 so every PC and phone sees the same up-to-date book.
 
 ```text
-frontend/   static site (HTML, CSS, JS — no build step) → Vercel, Netlify, Cloudflare Pages…
-backend/    Node.js API + PostgreSQL                   → Render, Koyeb, Railway, Fly…
+frontend/   static site (HTML, CSS, JS — no build step)        → served by Vercel
+api/        one Vercel serverless function = the whole API     → runs on Vercel
+backend/    API code (shared) + optional standalone server     → PostgreSQL on Neon
 tests/      accounting regression tests for frontend/app.js
 ```
+
+Everything lives on one Vercel site (the page and `/api/…` share an address), with a free
+Neon PostgreSQL database behind it. No server sleeps, and no card is needed.
 
 ---
 
@@ -100,54 +104,51 @@ npm test
 
 ---
 
-## 4. Deploy for free
+## 4. Deploy for free (Vercel + Neon)
 
-The three parts are hosted separately. Every option below has a free tier.
+### 4.1 Database — Neon
 
-### 4.1 Database — PostgreSQL
+Create a free project on **[Neon](https://neon.com)** (pick the region nearest to your
+station; Singapore suits Pakistan) and copy its **pooled** connection string — the host
+contains `-pooler`. Tables are created automatically on the first request.
 
-Create a free database on **[Neon](https://neon.tech)** (recommended) or **Supabase** and
-copy its connection string (`postgres://user:pass@host/db?sslmode=require`).
+### 4.2 Vercel
 
-Avoid Render's free PostgreSQL for real data: Render deletes it 30 days after creation.
-
-### 4.2 Backend — Render (or any Node host)
-
-1. On Render: **New → Blueprint**, pick this repository. `render.yaml` sets up the
-   `fuelflow-api` web service from the `backend/` folder.
-   (Manual setup: Web Service, root directory `backend`, build `npm ci --omit=dev`,
-   start `node server.js`, health check `/api/health`.)
-2. Set the environment variables:
+1. Vercel → **Add New → Project** → import this repository. Leave **Root Directory** empty
+   (the repository root). `vercel.json` already sets the output folder and API region.
+2. Add these **Environment Variables** (Production):
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | connection string from 4.1 |
-| `APP_USER` | sign-in username (default `admin`) |
-| `APP_PASSWORD` | sign-in password: **choose a strong one, the site is on the internet** |
-| `SESSION_SECRET` | long random text (the Blueprint generates it) |
-| `ALLOWED_ORIGINS` | your frontend address, e.g. `https://fuelflow.vercel.app` (optional; default allows any site, sign-in is still required) |
-| `DATABASE_SSL_VERIFY` | `true` to also verify the database's TLS certificate (optional) |
+| `DATABASE_URL` | the pooled Neon connection string from 4.1 |
+| `APP_PASSWORD` | sign-in password — **make it long; the site is on the internet** |
+| `SESSION_SECRET` | long random text |
+| `APP_USER` | sign-in username (optional, default `admin`) |
 
-Tables are created automatically on first start. Note the service URL,
-e.g. `https://fuelflow-api.onrender.com`.
+3. Deploy. Changing `APP_PASSWORD` or `SESSION_SECRET` later (then redeploy) signs everyone out.
 
-Free Render services sleep after 15 minutes without visits; the first visit after that
-takes up to about a minute while it wakes (the loading screen says so). Everything is fast
-afterwards. A host without sleep (Koyeb, Fly.io) or a paid Render plan avoids the wait.
+From a terminal instead: `npx vercel link`, `npx vercel env add …`, `npx vercel deploy --prod`.
 
-### 4.3 Frontend — Vercel (or any static host)
-
-1. Put the backend URL into `frontend/config.js` (replace `https://YOUR-BACKEND.onrender.com`)
-   and push.
-2. On Vercel: **Add New → Project**, pick this repository, set **Root Directory** to
-   `frontend`, Framework Preset **Other**, no build command. Deploy.
-
-### 4.4 Bring over your existing data
+### 4.3 Bring over your existing data
 
 Sign in, open **Settings → Backup & restore → Restore from backup…** and pick your old
-`D:\KamarMashaniFS_Data\db.json` (or any backup file from the desktop app). Then open
-**Settings → Archives → Archive closed years** if you had archive files, or simply keep
-using the app: old years are archived automatically.
+`D:\KamarMashaniFS_Data\db.json` (or any backup file from the desktop app). Old years are
+archived automatically afterwards.
+
+### Limits to know
+
+- Vercel's free plan allows a request or response body of about 4.5 MB. Saves are
+  compressed (typically 10× smaller) and year-end archiving keeps the live book small, so
+  this lasts for years of normal station data.
+- Neon's free database pauses when idle and wakes in under a second on the next request.
+
+### Hosting the API somewhere else
+
+`backend/server.js` is a normal Node server (`DATABASE_URL`, `APP_PASSWORD`, `SESSION_SECRET`).
+Copy `backend/render.yaml.example` to the repository root as `render.yaml` for Render (Render
+now asks for a card even on its free plan), then set `window.FUELFLOW_API` in
+`frontend/config.js` to that server's URL and optionally `ALLOWED_ORIGINS` on the server.
+A `render.yaml` in the root stops Vercel from deploying, so keep it out while on Vercel.
 
 ---
 

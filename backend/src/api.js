@@ -16,7 +16,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-function createApi({ repo, user, password, secret, origins = ['*'] }) {
+// `ready` resolves when the database is usable (tables exist); serverless hosts call it per request.
+function createApi({ repo, user, password, secret, origins = ['*'], ready = async () => {} }) {
   // Changing APP_PASSWORD or SESSION_SECRET signs everyone out.
   const key = crypto.createHash('sha256').update(secret + '\0' + password).digest();
   const sign = (p) => crypto.createHmac('sha256', key).update(p).digest('base64url');
@@ -30,15 +31,9 @@ function createApi({ repo, user, password, secret, origins = ['*'] }) {
     return !!m && same(sign(m[1]), m[2]) && Number(m[1]) > Date.now();
   };
 
-  // shortcut: in-memory login throttle, per server instance; fine for one free instance.
+  // Login lockout lives in the database so every serverless instance shares it.
   // Per IP: 5 wrong tries. Globally: 50, against attackers rotating forwarded IPs.
-  const fails = new Map();
-  const throttled = (k, max) => { const f = fails.get(k); return f && f.n >= max && f.until > Date.now(); };
-  const fail = (k) => {
-    const f = fails.get(k);
-    const n = f && f.until > Date.now() ? f.n + 1 : 1;
-    fails.set(k, { n, until: Date.now() + LOCK_MS });
-  };
+  const throttled = async (k, max) => (await repo.failCount(k)) >= max;
 
   function cors(req, res) {
     const o = req.headers.origin;
@@ -103,15 +98,15 @@ function createApi({ repo, user, password, secret, origins = ['*'] }) {
 
     if (m === 'POST' && path === '/api/login') {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-      if (throttled(ip, 5) || throttled('*', 50)) throw new HttpError(429, 'Too many wrong attempts. Try again in 15 minutes.');
+      if (await throttled(ip, 5) || await throttled('*', 50)) throw new HttpError(429, 'Too many wrong attempts. Try again in 15 minutes.');
       const { user: u, pass } = await readJson(req);
       // Both compared every time, so the reply time does not reveal which one was wrong.
       const ok = same(String(u || '').trim().toLowerCase(), user.toLowerCase()) & same(String(pass || ''), password);
       if (!ok) {
-        fail(ip); fail('*');
+        await repo.addFail(ip, LOCK_MS); await repo.addFail('*', LOCK_MS);
         throw new HttpError(401, 'Wrong username or password');
       }
-      fails.delete(ip);
+      await repo.clearFails(ip);
       return send(req, res, 200, { token: issue() });
     }
 
@@ -160,8 +155,14 @@ function createApi({ repo, user, password, secret, origins = ['*'] }) {
   return async function handle(req, res) {
     cors(req, res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    try { await route(req, res); }
-    catch (err) {
+    try {
+      try { await ready(); }
+      catch (err) {
+        console.error(err);
+        throw new HttpError(503, 'The database is not reachable. Please try again in a moment.');
+      }
+      await route(req, res);
+    } catch (err) {
       const status = err.status || 500;
       if (status === 500) console.error(err);
       if (!res.headersSent) await send(req, res, status, { error: status === 500 ? 'Server error. Please try again.' : err.message });

@@ -4522,18 +4522,15 @@ async function boot() {
   if (archDismiss) archDismiss.onclick = () => { ARCHIVE_NOTICE_OFF = true; updateArchiveBanner(); };
   startClock();
 
-  // A free server sleeps when idle and can take a while to wake: say so instead of looking frozen.
-  setStatus('Connecting to server…');
-  const slow = setTimeout(() => setStatus('Waking up the server. This can take up to a minute after a quiet period…'), 3000);
-  const awake = await window.api.wake();
-  clearTimeout(slow);
-
   if (window.api.hasSession()) {
     setStatus('Loading your data…');
-    try { await loadApp(); hideSplash(); return; }
-    catch { /* fall through: the sign-in screen shows errors and retries */ }
+    // A cold server or database can take a moment: say so instead of looking frozen.
+    const slow = setTimeout(() => setStatus('Still loading. The server is starting up…'), 3000);
+    try { await loadApp(); clearTimeout(slow); hideSplash(); return; }
+    catch { clearTimeout(slow); /* fall through: the sign-in screen shows errors and retries */ }
+  } else {
+    window.api.wake(); // warm the server and database while the password is typed
   }
-  setStatus(awake ? 'Ready' : 'Server not reachable yet');
   showLogin(loadApp);
   hideSplash();
 }

@@ -103,12 +103,29 @@ const { defaultDB } = require('../src/defaultdb');
     await repo.init();
     assert.deepEqual((await call('GET', '/api/db')).body.db.suppliers, []);
 
-    // Login throttle
+    // Login throttle: stored in the database, so a second serverless instance sees it too
     token = '';
     for (let i = 0; i < 5; i++) await call('POST', '/api/login', { user: 'admin', pass: 'x' });
     assert.equal((await call('POST', '/api/login', { user: 'admin', pass: 'pw' })).status, 429);
+    const other = http.createServer(createApi({ repo, user: 'admin', password: 'pw', secret: 's' })).listen(0);
+    try {
+      const r2 = await fetch(`http://127.0.0.1:${other.address().port}/api/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'admin', pass: 'pw' }) });
+      assert.equal(r2.status, 429, 'lockout is shared between instances');
+    } finally { other.close(); }
+    await pg.query('DELETE FROM login_fails');
+    assert.equal((await call('POST', '/api/login', { user: 'admin', pass: 'pw' })).status, 200, 'lockout clears');
 
-    console.log('API checks passed: auth, revision conflicts, validation, gzip, backup/restore/reset with recovery, archives, throttle.');
+    // Database unreachable at startup: clear 503, never a crash or a hang
+    const down = http.createServer(createApi({ repo, user: 'admin', password: 'pw', secret: 's',
+      ready: async () => { throw new Error('connect ECONNREFUSED'); } })).listen(0);
+    try {
+      const r3 = await fetch(`http://127.0.0.1:${down.address().port}/api/db`);
+      assert.equal(r3.status, 503);
+      assert.match((await r3.json()).error, /not reachable/);
+    } finally { down.close(); }
+
+    console.log('API checks passed: auth, revision conflicts, validation, gzip, backup/restore/reset with recovery, archives, throttle shared across instances, 503 when the database is down.');
   } finally {
     server.close();
     await pg.close();
