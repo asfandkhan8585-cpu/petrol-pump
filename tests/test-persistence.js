@@ -1,5 +1,5 @@
 'use strict';
-// Execute production renderer handlers with an isolated in-memory IPC bridge.
+// Execute production frontend handlers with an isolated in-memory window.api.
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -16,9 +16,8 @@ function harness() {
   };
   const c = vm.createContext({ console, Date, Math, structuredClone, setTimeout() {}, clearTimeout() {},
     document: { querySelector: element, querySelectorAll: () => [], addEventListener() {} }, window: { api: {} } });
-  const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  vm.runInContext(main.slice(main.indexOf('function defaultDB()'), main.indexOf('function ensureData()')), c);
-  vm.runInContext(fs.readFileSync(path.join(root, 'src/app.js'), 'utf8').replace(/boot\(\);\s*$/, ''), c);
+  c.defaultDB = require('../backend/src/defaultdb').defaultDB;
+  vm.runInContext(fs.readFileSync(path.join(root, 'frontend/app.js'), 'utf8').replace(/boot\(\);\s*$/, ''), c);
   return c;
 }
 async function run() {

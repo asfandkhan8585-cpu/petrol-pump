@@ -2,6 +2,7 @@ node_modules/
 release/
 *.log
 .DS_Store
+.env
 # real station data and backups: never commit
 KamarMashaniFS_Data/
 _data-backups/

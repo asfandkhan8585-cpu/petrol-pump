@@ -1,8 +1,14 @@
 # Kamar Mashani F/S — Petrol Pump Management Software
 
-Offline Windows desktop application for **Kamar Mashani Fuel Station** (Shell brand).
-Built with **Electron**. No internet required after install. All your business data
-lives in a single folder on your **D: drive** so it is easy to back up and restore.
+Web application for **Kamar Mashani Fuel Station** (Shell brand). Open it in any modern
+browser on any PC. The data lives in a **PostgreSQL** database behind a small Node.js API,
+so every PC and phone sees the same up-to-date book.
+
+```text
+frontend/   static site (HTML, CSS, JS — no build step) → Vercel, Netlify, Cloudflare Pages…
+backend/    Node.js API + PostgreSQL                   → Render, Koyeb, Railway, Fly…
+tests/      accounting regression tests for frontend/app.js
+```
 
 ---
 
@@ -45,17 +51,10 @@ lives in a single folder on your **D: drive** so it is easy to back up and resto
   cash book, sales by category, fuel by tank, expenses, bank/cash ledger, receivables and
   purchases. Every report can be **downloaded as a properly structured PDF**, printed, or
   exported to **CSV**.
-- **Settings** — station info, change the data folder, open the data folder, create a
-  backup, restore from a backup folder/file, and a **reset** button (double-confirm) that
-  wipes all data back to empty.
-- **Database Sync (Google Drive)** — keep a second PC in step automatically. Install
-  **Google Drive for Desktop** on both PCs and point both at the **same** Drive folder.
-  Mark one PC as **Parent** (uploads its whole book every **5 minutes**) and the other as
-  **Child** (downloads the latest book every **1 minute** and stores it locally). A status
-  chip in the top bar shows a spinner while syncing and a green **✓** when done. Works
-  offline — the app keeps running and Google Drive moves the file when the internet returns.
-  See **Section&nbsp;9** below for the full setup.
-
+- **Settings** — station info, year-end archives, owner password, **download a backup**,
+  restore from a backup file (old desktop `db.json` files work too), and a **reset** button
+  (security key) that wipes all data back to empty. Restore and reset keep a recovery copy
+  of the replaced data in the database.
 > No dummy data. Only your real hardware layout is pre-wired. All prices, stock, and sales
 > start empty — you enter everything yourself.
 
@@ -75,51 +74,94 @@ reading, and a sale = new reading − previous reading.
 
 ---
 
-## 3. Run it (development / first try)
+## 3. Run it on your PC (development)
 
-You need **Node.js 18+** installed on Windows.
+You need **Node.js 20+** and a PostgreSQL database (a free cloud one from step 4 works).
 
-```bat
-cd kamar-mashani-fs
+```powershell
+cd backend
 npm install
-npm start
+$env:DATABASE_URL="postgres://…"; $env:APP_PASSWORD="choose-one"; $env:SESSION_SECRET="any-long-random-text"
+npm start                     # API on http://localhost:3000
 ```
 
-The app window opens. On first launch it creates the data folder
-`D:\KamarMashaniFS_Data` (if D: is missing it falls back to your Documents folder — you can
-change the location anytime in **Settings → Data folder**).
+In a second terminal, from the project folder:
+
+```powershell
+npm run dev:frontend          # site on http://localhost:5173 (talks to localhost:3000)
+```
+
+Run every test (no database needed — the API tests use an in-process PostgreSQL):
+
+```powershell
+npm --prefix backend install
+npm test
+```
 
 ---
 
-## 4. Build the installer (.exe)
+## 4. Deploy for free
 
-To produce a proper Windows installer you can put on the shop PC:
+The three parts are hosted separately. Every option below has a free tier.
 
-```bat
-npm run dist
-```
+### 4.1 Database — PostgreSQL
 
-This creates an NSIS setup file in the **`release\`** folder, e.g.
-`release\Kamar Mashani FS Setup 1.0.0.exe`. Run that installer on the shop computer. During
-setup you can **choose the install folder** (e.g. your C: drive). It adds Desktop and Start
-Menu shortcuts.
+Create a free database on **[Neon](https://neon.tech)** (recommended) or **Supabase** and
+copy its connection string (`postgres://user:pass@host/db?sslmode=require`).
 
-> `npm install` and `npm run dist` need internet **once** to download Electron. After the
-> installer is built, the installed app itself is fully offline.
+Avoid Render's free PostgreSQL for real data: Render deletes it 30 days after creation.
+
+### 4.2 Backend — Render (or any Node host)
+
+1. On Render: **New → Blueprint**, pick this repository. `render.yaml` sets up the
+   `fuelflow-api` web service from the `backend/` folder.
+   (Manual setup: Web Service, root directory `backend`, build `npm ci --omit=dev`,
+   start `node server.js`, health check `/api/health`.)
+2. Set the environment variables:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | connection string from 4.1 |
+| `APP_USER` | sign-in username (default `admin`) |
+| `APP_PASSWORD` | sign-in password: **choose a strong one, the site is on the internet** |
+| `SESSION_SECRET` | long random text (the Blueprint generates it) |
+| `ALLOWED_ORIGINS` | your frontend address, e.g. `https://fuelflow.vercel.app` (optional; default allows any site, sign-in is still required) |
+| `DATABASE_SSL_VERIFY` | `true` to also verify the database's TLS certificate (optional) |
+
+Tables are created automatically on first start. Note the service URL,
+e.g. `https://fuelflow-api.onrender.com`.
+
+Free Render services sleep after 15 minutes without visits; the first visit after that
+takes up to about a minute while it wakes (the loading screen says so). Everything is fast
+afterwards. A host without sleep (Koyeb, Fly.io) or a paid Render plan avoids the wait.
+
+### 4.3 Frontend — Vercel (or any static host)
+
+1. Put the backend URL into `frontend/config.js` (replace `https://YOUR-BACKEND.onrender.com`)
+   and push.
+2. On Vercel: **Add New → Project**, pick this repository, set **Root Directory** to
+   `frontend`, Framework Preset **Other**, no build command. Deploy.
+
+### 4.4 Bring over your existing data
+
+Sign in, open **Settings → Backup & restore → Restore from backup…** and pick your old
+`D:\KamarMashaniFS_Data\db.json` (or any backup file from the desktop app). Then open
+**Settings → Archives → Archive closed years** if you had archive files, or simply keep
+using the app: old years are archived automatically.
 
 ---
 
-## 5. Where your data lives & backups
+## 5. Your data & backups
 
-- All business data is one file: **`db.json`** inside your data folder
-  (default `D:\KamarMashaniFS_Data`).
-- A tiny `config.json` (in Windows AppData) only remembers which data folder to use.
-- **Backup:** Settings → *Create backup* writes a timestamped copy
-  (`backup-YYYYMMDD-HHMMSS.json`) into the data folder. Copy these to a USB or another drive
-  for safety.
-- **Restore:** Settings → *Restore* → pick a backup file. This replaces current data.
-- **Move to another PC:** install the app there, then in Settings point the data folder to
-  your copied `D:\KamarMashaniFS_Data`, or restore from a backup file.
+- The whole book is one row in the `book` table; closed years are in `archives`.
+- Every save is checked against the version you loaded. If another PC saved first, your
+  screen reloads the latest data and asks you to enter the change again, so one PC can
+  never silently overwrite another's work.
+- Restore, reset and archive replacement copy the old data into the `recovery` table first.
+- **Backup:** Settings → *Download backup* saves a `.json` file. Keep weekly copies on a
+  USB stick or a cloud drive, as well as your database provider's own backups.
+- **Restore:** Settings → *Restore from backup…* → pick a backup file.
+- Reports are saved as PDF through the browser's print window (**Save as PDF**).
 
 ---
 
@@ -133,7 +175,7 @@ Menu shortcuts.
    the measured physical stock, and save the variance record. Review the difference
    against book stock in the variance reports; saving it leaves stock and accounts unchanged.
 4. Anytime: open **Reports**, pick a date range, review/print/export.
-5. Weekly: create a backup and copy it to a USB.
+5. Weekly: download a backup and copy it to a USB stick.
 
 ---
 
@@ -173,52 +215,10 @@ records are not converted or changed by this feature.
 - **Colour scheme:** built around the **Shell** identity (yellow `#FBCE07`, red `#DD1D21`)
   on a dark "cockpit" dashboard. If by *wafi* you meant a specific other palette, tell me the
   exact colours and I'll restyle it.
-- This is a complete, working **version 1** foundation. If you want extra touches later
+- This is version 2: the same accounting as the desktop app, now served from the web. If you want extra touches later
   (multi-user logins, tax/receipts printing layout, charts, etc.) they can be added.
 
 ---
-
-## 9. Database Sync (two PCs via Google Drive)
-
-Keep a **second computer** automatically up to date with the main one. The main PC (the
-**Parent**) uploads its whole book; the other PC (the **Child**) downloads it and shows the
-same records. The Child is a **viewer** — enter and edit data on the Parent.
-
-**How it works.** Google Drive's free *Drive for Desktop* app mounts your Google Drive as a
-normal folder (e.g. `G:\My Drive`). FuelFlow simply writes/reads one file — `sync.json` — in
-a shared Drive folder, and Google handles the actual cloud upload/download, including
-queueing while you are offline.
-
-**One-time setup**
-
-1. Install **Google Drive for Desktop** on **both** PCs and sign in with the **same** Google
-   account (or share one folder with the other account). Note the mounted drive letter
-   (often `G:`).
-2. In Google Drive, make a folder for this, e.g. `My Drive\FuelFlowSync`. It will appear on
-   both PCs as `G:\My Drive\FuelFlowSync` once Drive finishes syncing.
-3. On the **main PC**: open **Settings → Database Sync**, tick **Turn Database Sync on**,
-   choose **Parent**, click **Choose folder…** and pick that `FuelFlowSync` folder. Press
-   **Sync now** — the top-bar chip should flash a green ✓.
-4. On the **second PC**: same steps, but choose **Child** and pick the same folder. Press
-   **Sync now**; within a moment it downloads the Parent's data. Use **Check folder** to
-   confirm it can see the Parent's upload before relying on it.
-
-**What you'll see**
-
-- A **status chip** in the top bar: a spinning **⟳** while syncing, a green **✓** when a
-  sync just completed (it shows the last-synced time afterwards), an amber **…** while a
-  Child waits for the Parent's first upload, and a red **!** if something is wrong.
-- The Parent re-uploads **every 5 minutes**; each Child re-downloads **every 1 minute**.
-- On the Child, each newer download **replaces** the local book. A safety copy of the book
-  it had before is kept in a **`_sync-backups`** sub-folder (the most recent 20 are kept), so
-  a bad sync can always be undone by hand.
-
-**Tested.** `node tools/test-sync.js` runs an end-to-end check that proves a Parent's entire
-database (every sale, ledger row, customer, price, workshop entry and the owner password)
-arrives byte-for-byte on a Child through the shared folder, that an unchanged file is a cheap
-no-op, that a newer upload is picked up, and that half-downloaded or unrelated files are
-refused rather than adopted.
-
 
 ## Entering a past date and time
 

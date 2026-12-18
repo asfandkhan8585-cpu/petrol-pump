@@ -4,191 +4,84 @@
 
 This file is the authoritative technical and product guide for this repository. Read it before changing the application. It explains what FuelFlow is, how the station operates through it, where data lives, how the accounting and stock rules work, and which design decisions must be preserved.
 
-The software is intentionally an offline Windows desktop application. Do not turn it into a web application, cloud service, subscription product, or internet-dependent system unless the owner explicitly requests that change.
+In December 2026 the owner moved FuelFlow from an offline Electron desktop app to a web application: a static frontend (Vercel or any static host) and a Node.js API with PostgreSQL (Render or any Node host), both on free tiers. The accounting, stock and workflow rules below did not change.
 
 ## What this project is actually about
 
 FuelFlow is a petrol-pump management and bookkeeping application built specifically for **Kamar Mashani Fuel Station**, a Shell-branded filling station in Pakistan. Its package/repository name is `kamar-mashani-fs`; the user-facing product name is **FuelFlow**.
 
-It replaces paper registers and disconnected calculations with one local operational book. It records cumulative dispenser readings, calculates fuel sales, reduces tank stock, values fuel using FIFO costs, tracks customer credit and supplier payables, manages cash and bank movements, records workshop-counter activity, closes shifts, and produces operational and financial reports.
+It replaces paper registers and disconnected calculations with one shared operational book. It records cumulative dispenser readings, calculates fuel sales, reduces tank stock, values fuel using FIFO costs, tracks customer credit and supplier payables, manages cash and bank movements, records workshop-counter activity, closes shifts, and produces operational and financial reports.
 
-This is not a generic accounting package. Its tank, dispenser, nozzle, fuel, shift, and workshop concepts reflect the actual station. Changes must preserve that real-world workflow and must prioritize correctness, simplicity, recoverability, and offline use over architectural fashion.
+This is not a generic accounting package. Its tank, dispenser, nozzle, fuel, shift, and workshop concepts reflect the actual station. Changes must preserve that real-world workflow and must prioritize correctness, simplicity, recoverability and cheap hosting over architectural fashion.
 
-The program is intended to run on Windows for the long term without internet access. Normal sales, purchases, reports, backups, archives, printing, PDF generation, and all data entry are local. Optional two-PC synchronization uses a Google Drive for Desktop mounted folder, but the core application does not require Google Drive or an internet connection.
+Every PC or phone opens the same site and works on the same book. The old Google Drive Parent/Child sync, data-folder selection and installer were removed because a shared server database replaces them.
 
 ## Owner decisions and non-goals
 
 The following are deliberate current decisions:
 
-- Keep the application offline-first and capable of operating offline indefinitely.
+- Keep it deployable on free hosting: no build step for the frontend, one small Node service, one PostgreSQL database.
 - Keep the built-in security key `6310` for protected operational actions. The owner selected this value. Do not change, remove, hash, or redesign it unless explicitly requested.
-- Keep the current startup credentials and owner/employee mode behavior unless explicitly requested.
-- Do not perform unsolicited security redesigns. Security limitations may be documented, but they are accepted for the current trusted, local, offline deployment.
-- Do not add cloud APIs, analytics, telemetry, remote authentication, online licensing, or background network services.
-- Do not replace the local JSON database merely because another database would be more conventional.
+- Sign-in is checked by the server against `APP_USER` (default `admin`) and `APP_PASSWORD` environment variables. Keep owner/employee mode behavior unless explicitly requested.
+- Do not add analytics, telemetry, online licensing or third-party services beyond the hosting itself.
+- Keep the book as one JSON document (the shape of the old `db.json`); do not split it into relational tables merely because that is more conventional.
 - Do not alter the physical tank/nozzle mapping without confirmation from the owner.
 - Do not introduce dummy business records into the default database.
 
 ## Technology and execution model
 
-FuelFlow is a plain Electron application with no frontend framework and no backend server.
-
-- Runtime: Electron
-- Language: JavaScript, HTML, and CSS
-- UI model: renderer-generated HTML with direct DOM event binding
-- Storage: local JSON files through Node's `fs` module
-- Packaging: `electron-builder`, producing a Windows x64 NSIS installer
-- Network dependency: none during normal operation
-- Optional sync transport: a shared local folder mounted by Google Drive for Desktop
-- Package entry point: `main.js`
-- Renderer entry point: `src/index.html` loading `src/app.js`
-
-There is no HTTP API, web server, SQL database, build-time frontend bundler, or runtime package manager requirement after installation.
+- Frontend: plain JavaScript, HTML and CSS in `frontend/`, no framework and no build step.
+- Backend: Node.js 20+ `http` server in `backend/` with one dependency, `pg`.
+- Database: PostgreSQL. The live book is one `jsonb` row; closed years are one row each.
+- Auth: server-checked username/password, then an HMAC-signed bearer token (12 h) kept in `sessionStorage`.
 
 ## Repository map
 
-### Runtime files
-
-- `main.js` — Electron main process. Owns application windows, configuration, local database I/O, backup/restore/reset operations, archive files, PDF generation, printing, and parent/child synchronization scheduling.
-- `preload.js` — narrow IPC bridge exposed to the renderer as `window.api`.
-- `src/index.html` — permanent page shell: splash screen, login gate, sidebar, top bar, content mount, modal, and toast containers.
-- `src/app.js` — renderer application and most business logic. Contains global state, views, forms, inventory and accounting rules, reports, archives, sync UI, roles, login, routing, and boot logic.
-- `src/styles.css` — complete visual system and layout.
-- `src/syncengine.js` — Electron-independent synchronization payload engine.
-- `src/logo.webp` and other `.webp` files — packaged image assets.
-
-### Tooling and generated files
-
-- `tools/test-sync.js` — standalone end-to-end tests for sync payload integrity and revision behavior.
-- `tools/test-archive.js` — standalone tests proving archive balance preservation and reconstruction.
-- `tools/demo-base.json` and `tools/demo-archive.js` — demo/screenshot support; not production data.
-- `tools/shot.js` — screenshot automation.
-- `tools/make-icon.js` and `tools/installer.nsi` — packaging support.
-- `build/` — installer assets such as `icon.ico`.
-- `release/` — generated installer and unpacked application output. Treat as build output, not source.
-- `_data-backups/` — local development backup artifacts. Do not treat them as defaults or silently load them.
-- Root `_shot*` and `_v_dash*` images — screenshots/reference artifacts.
+- `frontend/index.html` — page shell: splash, login gate, sidebar, top bar, content mount, modal, toast.
+- `frontend/app.js` — the application and nearly all business logic: global state, views, forms, inventory and accounting rules, reports, archives, roles, login, routing, boot.
+- `frontend/api.js` — `window.api`: the same interface the desktop preload exposed (`getDB`, `saveDB`, `listArchives`, `loadArchive`, `writeArchive`, …) implemented with `fetch`. Holds the book revision and gzip-compresses large saves.
+- `frontend/config.js` — backend URL (`window.FUELFLOW_API`). Must be edited before deploying.
+- `frontend/styles.css` — complete visual system and layout.
+- `backend/server.js` — entry point: env checks, `pg` pool, startup with retry, HTTP server.
+- `backend/src/api.js` — routes, auth, login throttle, CORS, gzip.
+- `backend/src/repo.js` — all SQL: schema, book load/save with revision check, archives, recovery copies.
+- `backend/src/defaultdb.js` — `defaultDB()`: the real hardware topology, no business data.
+- `backend/src/storage.js` — book validation and idempotent default filling.
+- `backend/src/ownersecret.js` — owner-password encryption for backup files.
+- `backend/test/api.test.js` — API tests over HTTP against PGlite (in-process PostgreSQL).
+- `tests/` — accounting regression tests that run `frontend/app.js` in a Node `vm`.
+- `render.yaml` — Render Blueprint for the API.
+- `KamarMashaniFS_Data/`, `_data-backups/`, `release/` — local leftovers of the desktop app, git-ignored. Never commit them.
 
 ## Development commands
 
-Install dependencies once:
-
 ```powershell
-npm install
+npm --prefix backend install
+npm test                 # all accounting + API tests
+npm run dev:backend      # needs DATABASE_URL, APP_PASSWORD, SESSION_SECRET
+npm run dev:frontend     # http://localhost:5173, talks to http://localhost:3000
+node --check frontend/app.js
 ```
 
-Run the desktop application:
+## How the pieces talk
 
-```powershell
-npm start
-```
+`app.js` keeps the active book in the global `DB` object. Most operations mutate `DB`, call `save()`, show a toast and redraw. `save()` sends the whole book with the revision it was loaded at; the server refuses a stale revision (409), and `save()` then reloads the saved book and discards the unsaved change. While a save is in flight, all clicks and keys are blocked.
 
-Build the Windows x64 NSIS installer:
+Routes (all except health and login need the bearer token):
 
-```powershell
-npm run dist
-```
+| Route | Purpose |
+|---|---|
+| `GET /api/health` | wake check; also touches the database |
+| `POST /api/login` | `{user, pass}` → `{token}`; 5 wrong tries per IP (50 overall) lock for 15 min |
+| `GET /api/db`, `PUT /api/db` | load `{rev, db}` / save `{rev, db}` |
+| `GET /api/backup`, `POST /api/restore`, `POST /api/reset` | backup download, restore, reset (with recovery copy) |
+| `GET /api/archives`, `GET/PUT /api/archives/:year` | archive index, read, write |
 
-Run existing correctness tests:
-
-```powershell
-node tools/test-sync.js
-node tools/test-archive.js
-```
-
-Check JavaScript syntax after changes:
-
-```powershell
-node --check main.js
-node --check preload.js
-node --check src/app.js
-node --check src/syncengine.js
-```
-
-There is currently no `npm test` script and no framework-driven test suite.
-
-## Electron architecture
-
-### Main process
-
-`main.js` is the trusted filesystem boundary. It creates the BrowserWindow and performs operations that renderer JavaScript cannot perform directly:
-
-- Read and write `config.json`.
-- Determine and create the active data directory.
-- Create, load, migrate at a basic level, and save `db.json`.
-- Inspect candidate data folders before switching.
-- Create and restore JSON backups.
-- Reset the book to the empty hardware-aware default.
-- Read and write yearly archive files.
-- Open local folders.
-- Print the current window.
-- Generate PDFs through a hidden sandboxed BrowserWindow.
-- Schedule parent uploads and child downloads.
-- Notify the renderer of sync state and database replacement.
-
-The primary BrowserWindow uses context isolation and has Node integration disabled. The renderer must use `window.api` rather than `require` or direct filesystem calls.
-
-### Preload bridge
-
-`preload.js` exposes these operation groups:
-
-- Configuration: `getConfig`, `setDataPath`
-- Database: `getDB`, `saveDB`, `inspectFolder`, `resetData`
-- Dialogs/files: `pickFolder`, `openPath`
-- Backup: `backupCreate`, `backupPickFile`, `backupRestore`
-- Output: `print`, `savePDF`
-- Archive: `listArchives`, `loadArchive`, `writeArchive`
-- Sync configuration/actions: `getSync`, `setSync`, `syncNow`, `inspectSync`
-- Sync events: `onSyncState`, `onSyncDbUpdated`
-
-When adding a privileged capability, implement it in `main.js` and expose only the smallest needed preload method.
-
-### Renderer
-
-`src/app.js` keeps the active book in the global `DB` object and the machine configuration in `CFG`. `SYNC` contains machine-specific synchronization settings. Views are HTML-producing functions in `VIEWS`; event wiring lives in corresponding bind functions.
-
-The renderer uses a simple router:
-
-- `CURRENT` stores the current view.
-- `go(view)` changes the view.
-- `render()` injects the selected view and binds its handlers.
-- `BINDERS` maps view names to binding functions.
-- `TITLES` maps view names to visible titles.
-
-Most operations mutate `DB`, call `save()`, show a toast, and redraw the current view.
-
-## Local data locations
-
-Machine configuration lives in Electron's Windows user-data directory as `config.json`. This contains the selected data path and sync settings. It is machine-specific and is not the business book.
-
-Business data lives in:
-
-```text
-<data folder>/db.json
-```
-
-The intended Windows default is:
-
-```text
-D:\KamarMashaniFS_Data
-```
-
-On systems where that location is unsuitable, the user can select another folder in Settings. Do not hard-code unrelated absolute paths into business logic.
-
-Additional data-folder contents include:
-
-```text
-archives/archive-YYYY.json
-_sync-backups/db.before-sync-<timestamp>.json
-kamar-mashani-backup-<timestamp>.json
-db.corrupt-<timestamp>.json
-```
-
-The entire chosen data folder should be copied for a complete manual backup, especially because yearly archives live beside the live database.
+The router: `CURRENT` stores the view, `go(view)` changes it, `render()` injects and binds it, `BINDERS` and `TITLES` map view names.
 
 ## Database model
 
-The initial schema is created by `defaultDB()` in `main.js`. `db.json` is one object with the following important fields.
+The initial book is created by `defaultDB()` in `backend/src/defaultdb.js`. The book is one object with the following important fields.
 
 ### Metadata and settings
 
@@ -485,15 +378,15 @@ Current report families include:
 
 Reports can be rendered on screen, exported to CSV, printed, or saved as PDF.
 
-PDF generation does not print the live UI blindly. The renderer builds a standalone HTML document and sends it to `main.js`, which loads it into a hidden sandboxed BrowserWindow and uses `printToPDF` with A4 settings.
+PDF generation does not print the live UI blindly. `app.js` builds a standalone HTML document and `window.api.printHTML` prints it from a hidden iframe; the browser's print window offers **Save as PDF**.
 
 CSV generation escapes quotes and produces report-specific rows. When changing report calculations, keep on-screen, CSV, and PDF totals consistent.
 
 ## Year-end archives
 
-To keep `db.json` small, the program keeps the current and previous year live and archives older closed years. With the current date in year `Y`, records from years `<= Y - 2` are eligible.
+To keep the live book small, the program keeps the current and previous year live and archives older closed years. With the current date in year `Y`, records from years `<= Y - 2` are eligible.
 
-Archive-aware families are listed in `ARCHIVE_FAMILIES` in `src/app.js`. They include sales, purchases, expenses, income, receipts, customer credit, supplier payments, ledger movements, transfers, drawings, workshop entries, and shifts.
+Archive-aware families are listed in `ARCHIVE_FAMILIES` in `frontend/app.js`. They include sales, purchases, expenses, income, receipts, customer credit, supplier payments, ledger movements, transfers, drawings, workshop entries, and shifts.
 
 Archive process:
 
@@ -503,7 +396,7 @@ Archive process:
 4. Split eligible rows from every archive-aware family by year.
 5. Retain newer records in the live database.
 6. Add synthetic `archopen` ledger rows so current cash and bank balances remain unchanged.
-7. Merge eligible rows into `archives/archive-YYYY.json`.
+7. Merge eligible rows into that year's row in the `archives` table.
 8. Update `meta.archivedUpto`.
 9. Save the reduced live book.
 
@@ -511,88 +404,22 @@ Rolling archived supplier transactions into `supplier.opening` preserves the equ
 
 For historical reports, archives are loaded into a cache and temporarily merged with live collections. Synthetic opening rows are excluded so original history is reconstructed instead of double counted.
 
-Auto-archive runs at startup on standalone or Parent machines, not on Child machines.
+Auto-archive runs after sign-in when eligible years are found.
 
-## Optional two-PC synchronization
+## Backup, restore, reset, and recovery
 
-Synchronization is folder-based, not API-based. Google Drive for Desktop is expected to mount a shared folder on each PC, but FuelFlow only performs local filesystem reads and writes.
-
-### Roles
-
-- **Parent** — only authoritative writer. Saves local activity and publishes the complete database every five minutes when content has changed.
-- **Child** — viewer. Checks every minute and replaces its local database when a newer Parent revision appears.
-
-There must be only one Parent for a shared book. Data entry belongs on the Parent.
-
-### Sync payload
-
-The Parent writes `<shared folder>/sync.json` containing:
-
-- Format marker
-- Origin
-- Save timestamp
-- Strictly increasing revision
-- Record-count summary
-- Complete database object
-
-The owner password field is obfuscated/encrypted at this file boundary and restored after reading. The fixed key is an accepted current offline design; do not redesign it unless asked.
-
-### Reliability behavior
-
-- Sync writes use a temporary file in the same folder followed by rename.
-- A content fingerprint excludes volatile `savedAt`, avoiding repeat uploads of identical data.
-- Child ignores an unchanged or older revision.
-- Partial JSON is treated as a transient cloud-download state.
-- Unrelated JSON without the expected envelope/database metadata is rejected.
-- Before applying Parent data, Child copies its current `db.json` into `_sync-backups`.
-- Only the 20 newest pre-sync copies are retained.
-- Child database saves are blocked by `main.js`; the renderer reloads the authoritative local copy and warns the operator.
-- Archive files shared by Parent are mirrored separately by Child.
-- A DNS lookup only informs the UI whether Google Drive is likely online. Local folder synchronization attempts still work while offline so Drive can queue changes.
-
-## Backup, restore, reset, and corruption handling
-
-### Normal save
-
-Normal database saves:
-
-- Update `meta.savedAt`.
-- Serialize the entire in-memory book.
-- Write to `db.json.tmp`.
-- Rename the temporary file over `db.json`.
-- Retry Windows `EPERM`, `EBUSY`, or `EACCES` lock races.
-- Fall back to copying the complete temporary file if rename remains blocked.
-
-This atomic strategy should be preserved.
-
-### Backup
-
-Manual backup writes a timestamped JSON copy into a selected folder. The owner password field is protected at the file boundary. Yearly archives are separate files, so copying the entire data folder remains the most complete backup method.
-
-### Restore
-
-Restore lets the user select a JSON backup, parses it, restores the protected owner-password field, and replaces the live database. The UI reloads after restoration.
-
-### Reset
-
-Reset restores the empty default database while retaining the real hardware topology. It removes all entered stock, prices, sales, customers, suppliers, balances, expenses, workshop records, and other business data. The UI uses double confirmation and security key `6310`.
-
-### Corrupt database
-
-If `db.json` cannot be parsed, `main.js` copies the exact bytes to a timestamped `db.corrupt-*.json` before returning an empty default book for the session. Never remove this preservation behavior.
+- **Save** validates the book on the server and applies only if the revision is current. See `DATABASE.md`.
+- **Backup** downloads the live book as JSON with the owner password encrypted (same format as the desktop app). Archives stay in the database.
+- **Restore** accepts a backup or an old desktop `db.json`, decrypts the owner password, validates, and replaces the book.
+- **Reset** restores the empty default book (hardware kept) after security key `6310`.
+- Restore, reset and archive replacement first copy the old data into the `recovery` table, in the same SQL statement. Never remove that.
+- An invalid stored book stops the server at startup rather than being replaced.
 
 ## Roles, login, and protected actions
 
 Every launch begins in Employee mode. Owner mode reveals owner-only financial information and Reports. Switching to Owner requires the configured owner password, falling back to `6310`. Switching back to Employee is immediate.
 
-The startup login currently uses:
-
-```text
-username: admin
-password: admin
-```
-
-This is a local convenience gate, not an online identity system. It and the `6310` security key are intentional current choices for this offline installation. Leave them unchanged unless explicitly instructed by the owner.
+The sign-in is checked by the server against `APP_USER` / `APP_PASSWORD`. The site is on the internet, so the password must be strong; there is no default password. Owner mode and the `6310` key remain checks inside the browser by owner choice; leave them unchanged unless explicitly instructed.
 
 Some sensitive actions such as test mode, destructive resets, and other operational confirmations use `6310` directly. Do not silently replace those checks with owner-mode password checks because they serve different existing workflows.
 
@@ -607,7 +434,6 @@ The interface uses a Shell-inspired palette and a dark operational dashboard. Th
 - Employee/Owner role switch.
 - Back-date warning ribbon.
 - Archive reminder ribbon.
-- Sync status chip.
 - Modal-driven data entry and confirmation.
 - Toast feedback.
 - A Credit & Suppliers view with supplier profiles, Pay and Ledger actions, date filtering, and PDF export.
@@ -619,89 +445,43 @@ When adding user-controlled text to HTML templates, use the existing `esc()` hel
 
 ## Startup sequence
 
-`boot()` performs the following:
+`boot()` wires navigation, role, date, test, archive and sign-out handlers, starts the clock, then pings `/api/health` (a sleeping free server can take up to a minute; the splash says so). With a saved session it calls `loadApp()` directly; otherwise it shows the sign-in, which calls `loadApp()` after a successful login.
 
-1. Shows a minimum-duration splash screen.
-2. Loads machine configuration.
-3. Loads the local database.
-4. Loads sync configuration.
-5. Removes Car Wash from default other-income categories if still present.
-6. Seeds missing FIFO layers on legacy tanks.
-7. Wires navigation, role, date, test, archive, and sync handlers.
-8. Starts in Employee mode.
-9. Loads the archive index.
-10. Auto-archives eligible old years on standalone/Parent machines.
-11. Renders the dashboard.
-12. Shows the local startup login gate.
-
-Boot-time migrations must remain safe to run more than once.
+`loadApp()` loads the book, removes Car Wash from other-income categories, seeds missing FIFO layers on legacy tanks, starts in Employee mode, loads the archive index, auto-archives eligible years and renders the dashboard. These boot-time migrations must remain safe to run more than once.
 
 ## Existing tests and verified behavior
 
-At the time this guide was created:
+`npm test` runs:
 
-- Core JavaScript files passed `node --check`.
-- All 20 sync checks in `tools/test-sync.js` passed.
-- All 10 archive checks in `tools/test-archive.js` passed.
-- The supplier-credit workflow passed an isolated in-memory Electron UI test covering purchase creation and bank, cash, and Other repayments.
+- `tests/test-archive.js` — eligible-year selection, cash and multi-bank preservation, exact reconstruction, idempotency.
+- `tests/test-persistence.js` — payment modes, FIFO/undo, test mode, failed/rejected/pending saves, archive failures and retry deduplication, using the real `frontend/app.js`.
+- `tests/test-backdate.js` — back-dated date/time entry across modules and real undo order.
+- `backend/test/api.test.js` — auth, token forgery, revision conflicts, validation, gzip, backup/restore/reset with recovery copies, archives, startup default filling, login throttle.
 
-The sync tests verify:
-
-- Full Parent-to-Child database equality.
-- Atomic file replacement.
-- Record-count metadata.
-- Owner-password round trip.
-- Unchanged-revision no-op.
-- Newer-revision application.
-- Separate mounted-folder simulation.
-- Child-before-Parent waiting behavior.
-- Truncated JSON rejection.
-- Unrelated JSON rejection.
-- Strictly increasing revisions.
-
-The archive tests verify:
-
-- Eligible-year selection.
-- Cash preservation.
-- Multiple bank-balance preservation.
-- Removal of archived records from the live book.
-- Exact historical reconstruction after merging archives.
-- Archived totals.
-- Successful-run idempotency.
-
-The supplier-credit test verified:
-
-- A Rs 25,000 credit fuel purchase added one FIFO/stock purchase and raised the selected supplier payable by Rs 25,000.
-- The credit purchase created no cash or bank movement.
-- A Rs 6,000 bank repayment reduced the same supplier payable and exactly the selected bank account.
-- A Rs 1,000 cash repayment reduced the payable and cash in hand.
-- A Rs 500 Other repayment reduced the payable without creating a tracked money movement.
-- The final payable was Rs 17,500, with all four supplier-ledger rows rendered correctly.
-
-These tests should remain green after related changes.
+These must stay green after related changes.
 
 ## Known constraints and accepted technical debt
 
 These are useful facts for future work, not authorization to change behavior:
 
-- `src/app.js` is a large monolithic renderer file containing most UI and domain behavior.
+- `frontend/app.js` is a large monolithic renderer file containing most UI and domain behavior.
 - The database uses one in-memory object and whole-file JSON saves.
 - Top-level default keys and nested settings are forward-filled, while there is no formal general migration framework.
-- Authentication and role enforcement primarily exist in the local renderer workflow.
-- The security key and initial login credentials are embedded in renderer code by owner choice.
-- Owner-password protection in backup/sync files uses a key embedded in the application and is intended as local obfuscation, not protection against someone reverse-engineering the executable.
-- Sync supports one authoritative Parent and read-only Children, not concurrent multi-writer conflict resolution.
-- Sync is last-authoritative-Parent replacement rather than transaction merging.
-- Archives and the live database are separate files.
+- Sign-in is enforced by the server; owner/employee roles and the security key are enforced only in the browser by owner choice, so any signed-in user can technically call every API route.
+- The security key is embedded in frontend code by owner choice.
+- Owner-password protection in backup files uses a key embedded in the code; it is obfuscation, not protection against someone with the source.
+- Concurrent edits from two PCs are not merged: the later save is refused and re-entered.
+- Archives and the live book are written in separate requests.
+- Free hosting sleeps when idle; the first visit afterwards waits for the server to wake.
 - Workshop day books are operationally separate from cash/bank accounting until settlement.
 - Shift variance is currently report-only and does not adjust inventory.
 - The README may contain older descriptions that differ from current implementation; source behavior and this guide should be checked before relying on prose.
 
-Because the owner wants an offline trusted-local system, do not prioritize internet-style threat modeling over correctness of stock, cash, backups, and daily operations.
+The app is now on the internet: keep server-side sign-in, input validation and the recovery copies intact, while correctness of stock, cash and backups stays the top priority.
 
 ## Rules for modifying the code
 
-1. Preserve offline operation. A feature must not prevent sales or record access when internet is unavailable.
+1. Keep the frontend build-free and the backend small enough for free hosting.
 2. Preserve the physical tank/nozzle mapping unless the owner confirms a hardware change.
 3. Preserve historical transaction prices and costs.
 4. Never calculate old profit using today's price.
@@ -710,8 +490,8 @@ Because the owner wants an offline trusted-local system, do not prioritize inter
 7. Never delete a fuel sale without reversing meter, stock, money, and credit effects together.
 8. Never post real money for a supplier credit purchase until a repayment is actually made.
 9. Never delete a fuel credit purchase through the supplier ledger because inventory/FIFO must remain consistent.
-10. Keep Child mode read-only at the main-process persistence boundary.
-11. Use atomic writes for important persistent files.
+10. Keep the revision check on every book save.
+11. Keep validation on the server for every book written.
 12. Preserve recoverable copies before destructive or replacement operations.
 13. Keep migrations idempotent.
 14. Escape user-controlled strings before inserting them into `innerHTML`.
@@ -761,27 +541,18 @@ Because the owner wants an offline trusted-local system, do not prioritize inter
 
 ### Archive changes
 
-- Run `node tools/test-archive.js`.
+- Run `node tests/test-archive.js`.
 - Compare pre/post cash and every bank balance.
 - Reconstruct archived plus live history.
 - Run archive a second time.
 - Check reports spanning archived and live dates.
 
-### Sync changes
+### Backend changes
 
-- Run `node tools/test-sync.js`.
-- Verify unchanged upload no-op.
-- Verify malformed/partial file rejection.
-- Verify Child creates a safety backup before replacement.
-- Verify Child cannot persist edits.
-- Verify archives appear on Child.
-
-### Packaging changes
-
-- Run the application from source.
-- Build with `npm run dist`.
-- Install on a clean Windows environment when possible.
-- Confirm local assets, icon, default data setup, PDF generation, printing, and data-folder selection.
+- Run `npm test`.
+- Check a stale revision is refused and the browser reloads the saved book.
+- Check restore/reset still write a recovery copy.
+- Run the full stack locally and sign in, record a sale, reload, and confirm the sale is there.
 
 ## Product vocabulary
 
@@ -789,8 +560,6 @@ Use these terms consistently in UI and code comments:
 
 - **FuelFlow** — product name.
 - **Kamar Mashani F/S** — station name.
-- **Parent** — authoritative data-entry PC that publishes the book.
-- **Child** — read-only PC that adopts the Parent book.
 - **Book stock** — software-calculated tank stock.
 - **Physical stock** — manually measured tank quantity.
 - **Variance** — physical stock minus book stock.
@@ -805,15 +574,14 @@ Use these terms consistently in UI and code comments:
 
 ## Final project intent
 
-FuelFlow should remain a dependable local station book that staff can understand and the owner can recover without a vendor, server, subscription, or internet connection. The most important qualities are:
+FuelFlow should remain a dependable station book that staff can understand and the owner can recover from a backup file. The most important qualities are:
 
 - Correct dispenser and tank accounting
 - Traceable cash, bank, customer-credit, and supplier-payable movements
-- Reliable local saving and backups
+- Reliable saving, recovery copies and downloadable backups
 - Clear daily workflows for station employees
 - Owner visibility through reports
 - Long-term access to historical records
-- Optional simple Parent-to-Child mirroring
-- Continued operation during internet outages
+- Fast, cheap hosting on free tiers
 
 When requirements are ambiguous, prefer the behavior that protects the station's existing records and makes the operational consequence visible to the user. Ask before changing accounting meaning, physical hardware mapping, security codes, or long-standing offline workflows.

@@ -1,0 +1,116 @@
+'use strict';
+// End-to-end API checks against real PostgreSQL (PGlite, in-process) over HTTP.
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const zlib = require('node:zlib');
+const { PGlite } = require('@electric-sql/pglite');
+const { createRepo } = require('../src/repo');
+const { createApi } = require('../src/api');
+const { defaultDB } = require('../src/defaultdb');
+
+(async () => {
+  const pg = new PGlite();
+  const repo = createRepo((text, params) => pg.query(text, params));
+  await repo.init();
+  await repo.init(); // idempotent: a restart must not wipe the book
+  const server = http.createServer(createApi({ repo, user: 'admin', password: 'pw', secret: 's' })).listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let token = '';
+  const call = async (method, path, body, headers = {}) => {
+    const h = { ...headers };
+    if (token) h.authorization = 'Bearer ' + token;
+    let payload;
+    if (body !== undefined) { payload = Buffer.isBuffer(body) ? body : JSON.stringify(body); h['content-type'] = 'application/json'; }
+    const r = await fetch(base + path, { method, headers: h, body: payload });
+    return { status: r.status, body: await r.json().catch(() => null), headers: r.headers };
+  };
+
+  try {
+    assert.equal((await call('GET', '/api/health')).status, 200);
+    const pre = await fetch(base + '/api/db', { method: 'OPTIONS' });
+    assert.equal(pre.status, 204);
+    assert.match(pre.headers.get('access-control-allow-headers'), /content-encoding/);
+
+    // Auth
+    assert.equal((await call('GET', '/api/db')).status, 401);
+    assert.equal((await call('POST', '/api/login', { user: 'admin', pass: 'nope' })).status, 401);
+    const login = await call('POST', '/api/login', { user: ' ADMIN ', pass: 'pw' });
+    assert.equal(login.status, 200);
+    token = login.body.token;
+    const forged = token.replace(/^\d+/, String(Date.now() + 9e9));
+    assert.equal((await fetch(base + '/api/db', { headers: { authorization: 'Bearer ' + forged } })).status, 401);
+
+    // Load + save with revision check
+    let r = await call('GET', '/api/db');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.rev, '1');
+    assert.deepEqual(r.body.db.tanks, defaultDB().tanks);
+    const db = r.body.db;
+    db.ledger.push({ id: 'a', amount: 123.45, dir: 'in', account: 'cash' });
+    db.futureField = { kept: true };
+    r = await call('PUT', '/api/db', { rev: '1', db });
+    assert.deepEqual([r.status, r.body.rev], [200, '2']);
+    r = await call('PUT', '/api/db', { rev: '1', db });
+    assert.equal(r.status, 409, 'stale revision must not overwrite');
+    r = await call('GET', '/api/db', undefined, { 'accept-encoding': 'gzip' });
+    assert.equal(r.body.db.ledger[0].amount, 123.45);
+    assert.deepEqual(r.body.db.futureField, { kept: true });
+    assert.ok(r.body.db.meta.savedAt);
+
+    // Invalid books are refused and change nothing
+    for (const bad of [{}, { ...db, ledger: {} }, { ...db, meta: { version: 9 } }, { ...db, ledger: [null] }]) {
+      assert.equal((await call('PUT', '/api/db', { rev: '2', db: bad })).status, 400);
+    }
+    assert.equal((await call('GET', '/api/db')).body.rev, '2');
+
+    // Gzip request bodies (the browser compresses large saves)
+    const gz = zlib.gzipSync(JSON.stringify({ rev: '2', db }));
+    r = await call('PUT', '/api/db', gz, { 'content-encoding': 'gzip' });
+    assert.deepEqual([r.status, r.body.rev], [200, '3']);
+    assert.equal((await call('PUT', '/api/db', Buffer.from('nope'), { 'content-encoding': 'gzip' })).status, 400);
+
+    // Backup hides the owner password; restore brings it back and keeps a recovery copy
+    db.settings.ownerPassword = 'secret';
+    await call('PUT', '/api/db', { rev: '3', db });
+    const backup = (await call('GET', '/api/backup')).body;
+    assert.match(backup.settings.ownerPassword, /^enc:v1:/);
+    assert.equal((await call('POST', '/api/reset')).status, 200);
+    assert.equal((await call('GET', '/api/db')).body.db.ledger.length, 0);
+    r = await call('POST', '/api/restore', backup);
+    assert.equal(r.status, 200);
+    const restored = (await call('GET', '/api/db')).body.db;
+    assert.equal(restored.settings.ownerPassword, 'secret');
+    assert.equal(restored.ledger.length, 1);
+    const rec = await pg.query('SELECT reason FROM recovery ORDER BY id');
+    assert.deepEqual(rec.rows.map(x => x.reason), ['reset', 'restore']);
+    assert.equal((await call('POST', '/api/restore', { nope: 1 })).status, 400);
+
+    // Archives
+    assert.deepEqual((await call('GET', '/api/archives')).body, []);
+    assert.equal((await call('GET', '/api/archives/2020')).body, null);
+    const arch = { meta: { year: 2020 }, families: { expenses: [{ id: 'x', amount: 5 }] } };
+    assert.equal((await call('PUT', '/api/archives/2020', arch)).status, 200);
+    arch.families.expenses.push({ id: 'y', amount: 6 });
+    assert.equal((await call('PUT', '/api/archives/2020', arch)).status, 200);
+    assert.deepEqual((await call('GET', '/api/archives/2020')).body, arch);
+    assert.deepEqual((await call('GET', '/api/archives')).body, [2020]);
+    assert.equal((await call('PUT', '/api/archives/abc', arch)).status, 400);
+    assert.equal((await call('PUT', '/api/archives/2021', { meta: {} })).status, 400);
+    assert.equal((await pg.query("SELECT count(*)::int AS n FROM recovery WHERE reason = 'archive-2020'")).rows[0].n, 1);
+
+    // A book saved before newer defaults existed is filled in on server start
+    await pg.query("UPDATE book SET data = data - 'suppliers'");
+    await repo.init();
+    assert.deepEqual((await call('GET', '/api/db')).body.db.suppliers, []);
+
+    // Login throttle
+    token = '';
+    for (let i = 0; i < 5; i++) await call('POST', '/api/login', { user: 'admin', pass: 'x' });
+    assert.equal((await call('POST', '/api/login', { user: 'admin', pass: 'pw' })).status, 429);
+
+    console.log('API checks passed: auth, revision conflicts, validation, gzip, backup/restore/reset with recovery, archives, throttle.');
+  } finally {
+    server.close();
+    await pg.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });

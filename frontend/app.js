@@ -4,8 +4,6 @@
 'use strict';
 
 let DB = null;
-let CFG = null;
-let SYNC = null;            // Database Sync settings (role, folder, last times)
 let CURRENT = 'dashboard';
 /* When the owner uses the dashboard calendar to "go back" to a previous day to
    enter forgotten records, this holds that day's business date (yyyy-mm-dd).
@@ -208,9 +206,7 @@ async function save() {
   try {
     const res = await window.api.saveDB(DB);
     if (!res || res.ok !== true) {
-      throw new Error(res && res.blocked
-        ? 'This is a Child (view-only) PC � make changes on the Parent PC.'
-        : 'Could not save.' + (res && res.error ? ' ' + res.error : ' No confirmation received.'));
+      throw new Error('Could not save.' + (res && res.error ? ' ' + res.error : ' No confirmation received.'));
     }
     flashSaved();
     return true;
@@ -407,15 +403,9 @@ function buildPdfHTML({ title, period, sections }) {
     <div class="foot-note">Kamar Mashani F/S management software · all amounts in PKR (Rs).</div>
   </div></body></html>`;
 }
-async function savePdf(filename, title, period, sections) {
-  if (!window.api.savePDF) { toast('PDF export not available', 'bad'); return; }
-  const html = buildPdfHTML({ title, period, sections });
-  try {
-    const saved = await window.api.savePDF({ html, suggestedName: filename });
-    if (saved) toast('PDF saved', 'ok'); else toast('PDF export cancelled');
-  } catch (err) {
-    toast('Could not create PDF', 'bad');
-  }
+function savePdf(filename, title, period, sections) {
+  toast('Choose "Save as PDF" in the print window', 'ok');
+  window.api.printHTML(buildPdfHTML({ title, period, sections }), filename.replace(/\.pdf$/i, ''));
 }
 const periodLabel = (from, to) => `${from || 'start'} to ${to || 'today'}`;
 
@@ -2944,10 +2934,8 @@ async function runArchive({ silent = false } = {}) {
   }
 }
 
-/* Auto-archive on launch (Parent / standalone only — never on a Child, whose book
-   is owned by the Parent). Silent, with a follow-up notification if it did work. */
+/* Auto-archive on launch. Silent, with a follow-up notification if it did work. */
 async function maybeAutoArchive() {
-  if (SYNC && SYNC.enabled && SYNC.role === 'child') return;
   if (!pendingArchiveYears().length) return;
   try {
     const res = await runArchive({ silent: true });
@@ -4138,76 +4126,8 @@ function reportPdfInner(from, to) {
   savePdf(`kamar-mashani-${REPORT_TYPE}_${from || 'start'}_${to || 'today'}.pdf`, typeName, periodLabel(from, to), reportPdfSections(r));
 }
 
-/* =========================================================================
-   DATABASE SYNC (renderer side)
-   The main process owns the timers and the files; here we just show status in
-   the topbar chip, react to "new data arrived" events, and let the owner set
-   the role + folder from Settings.
-   ========================================================================= */
-let syncOkTimer = null;
-
-/* Repaint the little topbar chip from a state event sent by main. */
-function renderSyncChip(st) {
-  const chip = $('#syncChip'), ic = $('#syncIc'), tx = $('#syncTx');
-  if (!chip) return;
-  const enabled = SYNC && SYNC.enabled && SYNC.folder;
-  if (!enabled || (st && st.state === 'off')) { chip.classList.add('hidden'); return; }
-  chip.classList.remove('hidden');
-  const roleWord = (SYNC.role === 'child') ? 'Child' : 'Parent';
-  const cls = ['idle', 'syncing', 'ok', 'wait', 'err'];
-  const set = (c, icon, text, title) => {
-    chip.classList.remove(...cls);
-    if (c) chip.classList.add(c);
-    ic.textContent = icon;
-    tx.textContent = text;
-    chip.title = title;
-  };
-  const state = st ? st.state : 'idle';
-  if (state === 'syncing') {
-    set('syncing', '⟳', SYNC.role === 'child' ? 'Checking…' : 'Uploading…', 'Database sync in progress');
-  } else if (state === 'synced') {
-    // A successful sync flashes a green tick, then settles to the idle "last
-    // synced" label after a moment.
-    const when = new Date(st.at || Date.now());
-    const offline = st.online === false;
-    set('ok', '✓', offline ? 'Synced (offline)' : 'Synced', `${roleWord} · last synced ${when.toLocaleTimeString()}`);
-    clearTimeout(syncOkTimer);
-    syncOkTimer = setTimeout(() => renderSyncChip({ state: 'idle', at: when.getTime(), online: st.online }), 4000);
-  } else if (state === 'wait' || state === 'waiting') {
-    set('wait', '…', 'Waiting', `${roleWord} · waiting for the Parent's first upload`);
-  } else if (state === 'error') {
-    set('err', '!', 'Sync error', (st.result && st.result.reason) || 'Sync error — open Settings');
-  } else {
-    // idle
-    const last = SYNC.role === 'child' ? SYNC.lastPullAt : SYNC.lastPushAt;
-    const lbl = last ? new Date(last).toLocaleTimeString() : '—';
-    set('idle', SYNC.role === 'child' ? '⬇' : '⬆', `${roleWord}`,
-        `${roleWord} sync · last ${SYNC.role === 'child' ? 'download' : 'upload'} ${lbl}`);
-  }
-}
-
-/* Wire up the live sync events once, at boot. */
-function wireSync() {
-  // clicking the chip runs a sync immediately
-  const chip = $('#syncChip');
-  if (chip) chip.onclick = async () => {
-    if (!SYNC || !SYNC.enabled) { go('settings'); return; }
-    await window.api.syncNow();
-  };
-  window.api.onSyncState((st) => renderSyncChip(st));
-  // Child received a newer book from the Parent — reload it and redraw.
-  window.api.onSyncDbUpdated(async (info) => {
-    DB = await window.api.getDB();
-    closeModal();
-    render();
-    refreshChrome();
-    const c = info && info.counts;
-    toast(c ? `Synced from Parent · ${nf(c.fuelSales,0)} sales, ${nf(c.ledger,0)} cash moves` : 'Synced new data from Parent', 'ok');
-  });
-}
-
 /* ---------------- SETTINGS ---------------- */
-SUB.settings = () => 'Data location, sync, backup, restore, reset';
+SUB.settings = () => 'Station, archives, owner password, backup, restore, reset';
 /* One-line summary of what is in the currently-loaded book — shown on Settings
    and reused to confirm a folder transfer worked. */
 function dataCountsLine() {
@@ -4216,52 +4136,6 @@ function dataCountsLine() {
   return `${nf(n('fuelSales'),0)} fuel sales · ${nf(n('purchases'),0)} purchases · ${nf(n('expenses'),0)} expenses · `
        + `${nf(n('customers'),0)} customers · ${nf(n('ledger'),0)} cash/bank movements · ${nf(n('bankAccounts'),0)} banks · ${nf(ws,0)} workshop entries`;
 }
-/* The Database Sync card on the Settings screen. */
-function syncSettingsCard() {
-  const sc = SYNC || { enabled: false, role: 'parent', folder: '' };
-  const parentOn = sc.role !== 'child';
-  const lastPush = sc.lastPushAt ? new Date(sc.lastPushAt).toLocaleString() : '—';
-  const lastPull = sc.lastPullAt ? new Date(sc.lastPullAt).toLocaleString() : '—';
-  return `
-    <div class="card">
-      <h3>🔄 Database Sync (Google Drive)</h3>
-      <p class="muted" style="font-size:12.5px">Keep two PCs in step through a shared Google&nbsp;Drive folder. Install <b>Google Drive for Desktop</b> on both PCs and point both at the <b>same</b> Drive folder below. The <b>Parent</b> uploads everything every 5 minutes; each <b>Child</b> downloads it every 1 minute and stores it locally. Internet is only needed for Drive to move the file — the app keeps working offline and catches up when the connection returns.</p>
-
-      <label class="login-field" style="flex-direction:row;align-items:center;gap:10px;margin:2px 0 10px">
-        <input type="checkbox" id="syncEnabled" ${sc.enabled ? 'checked' : ''} style="width:16px;height:16px">
-        <span style="font-size:13px;font-weight:600">Turn Database Sync on</span>
-      </label>
-
-      <div class="sync-roles">
-        <label class="sync-role ${parentOn ? 'on' : ''}" id="syncRoleParent">
-          <input type="radio" name="syncRole" value="parent" ${parentOn ? 'checked' : ''} hidden>
-          <b>⬆ Parent (uploads)</b>
-          <small>This PC is the master. Sends its data up every 5 minutes.</small>
-        </label>
-        <label class="sync-role ${!parentOn ? 'on' : ''}" id="syncRoleChild">
-          <input type="radio" name="syncRole" value="child" ${!parentOn ? 'checked' : ''} hidden>
-          <b>⬇ Child (downloads)</b>
-          <small>This PC follows the Parent. Pulls fresh data every 1 minute.</small>
-        </label>
-      </div>
-
-      <div class="field"><label>Shared Google Drive folder</label>
-        <input id="syncFolder" value="${esc(sc.folder || '')}" placeholder="e.g. G:\\My Drive\\FuelFlowSync" readonly></div>
-      <div class="flex">
-        <button class="btn ghost" id="syncPick">Choose folder…</button>
-        <button class="btn ghost" id="syncCheck">Check folder</button>
-        <button class="btn" id="syncNow">Sync now</button>
-      </div>
-
-      <div class="sync-state-line" id="syncStateLine"><span class="dot"></span><span id="syncStateText">Not syncing yet.</span></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">
-        Last upload (Parent): <b>${esc(lastPush)}</b> &nbsp;·&nbsp; Last download (Child): <b>${esc(lastPull)}</b>
-        ${sc.lastError ? `<br><span style="color:var(--bad)">Last problem: ${esc(sc.lastError)}</span>` : ''}
-      </div>
-      <p class="muted" style="font-size:11.5px;margin-top:8px">⚠ On a <b>Child</b> PC the downloaded data <b>replaces</b> the local book each time the Parent sends a newer copy (a safety copy is kept in <b>_sync-backups</b> first). Enter and edit records on the Parent PC; use Children to view.</p>
-    </div>`;
-}
-
 /* Which settings module is currently open. Each module has its own button on the
    Settings screen so the screen shows one thing at a time instead of one long
    cluttered scroll. Session-only — Settings always opens on "Station". */
@@ -4271,31 +4145,26 @@ let SETTINGS_TAB = 'station';
    modules carry the owner-only class so employees never see them. */
 const SETTINGS_MODULES = [
   { id:'station',  label:'🏪 Station' },
-  { id:'data',     label:'📁 Data folder' },
-  { id:'database', label:'🔄 Database' },
-  { id:'transfer', label:'📦 Move to another PC' },
+  { id:'archives', label:'🗄 Archives' },
   { id:'owner',    label:'🔑 Owner password', ownerOnly:true },
   { id:'backup',   label:'💾 Backup & restore' },
   { id:'reset',    label:'⚠ Reset', danger:true }
 ];
 
-/* The "Year-end archives" card shown under Settings → Data folder. */
+/* The "Year-end archives" card shown under Settings → Archives. */
 function archiveSettingsHTML() {
   const cutoff = archiveCutoffYear();
   const archived = ARCHIVE_INDEX.slice();
   const pending = pendingArchiveYears();
-  const isChild = SYNC && SYNC.enabled && SYNC.role === 'child';
   return `
     <div class="card">
       <h3>🗄 Year-end archives</h3>
-      <p class="muted" style="font-size:12.5px">Closed years are moved out of the live book (the current and previous year always stay live) so the app stays fast no matter how many years pass. Archived years still appear in <b>Reports</b> when you pick their dates — this happens automatically, but you can run it now. Files are kept in an <b>archives</b> folder beside your data and are included when you copy the data folder.</p>
+      <p class="muted" style="font-size:12.5px">Closed years are moved out of the live book (the current and previous year always stay live) so the app stays fast no matter how many years pass. Archived years still appear in <b>Reports</b> when you pick their dates — this happens automatically, but you can run it now. Archived years are stored safely in the database.</p>
       <div class="muted" style="font-size:12.5px;margin:2px 0 10px">
         Archived so far: <b>${archived.length ? esc(archived.join(', ')) : 'none yet'}</b><br>
         Ready to archive now (${cutoff} and older): <b>${pending.length ? esc(pending.join(', ')) : 'nothing yet'}</b>
       </div>
-      ${isChild
-        ? `<p class="muted" style="font-size:12px">This PC is a sync <b>Child</b> (viewer). Archiving runs on the <b>Parent</b> PC; the archive files then arrive here automatically.</p>`
-        : `<button class="btn" id="archiveNow" ${pending.length ? '' : 'disabled'}>Archive closed years now</button>`}
+      <button class="btn" id="archiveNow" ${pending.length ? '' : 'disabled'}>Archive closed years now</button>
     </div>`;
 }
 
@@ -4312,30 +4181,8 @@ function settingsPane(tab) {
           <div class="field"><label>Currency</label><input id="setCur" value="${esc(s.currency)}"></div>
           <button class="btn" id="saveSettings">Save station settings</button>
         </div>`;
-    case 'data':
-      return `
-        <div class="card"><h3>Data folder (D drive)</h3>
-          <p class="muted" style="font-size:12.5px">All your records are stored in a single <b>db.json</b> inside this folder. Keep it on the D drive.</p>
-          <div class="field"><label>Current data folder</label><input id="dataPath" value="${esc(CFG.dataPath)}" readonly></div>
-          <div class="muted" style="font-size:12px;margin:-4px 0 10px">Loaded now: ${dataCountsLine()}</div>
-          <div class="flex"><button class="btn ghost" id="changePath">Change folder…</button>
-            <button class="btn ghost" id="openPath">Open folder</button></div>
-        </div>${archiveSettingsHTML()}`;
-    case 'database':
-      return syncSettingsCard();
-    case 'transfer':
-      return `
-        <div class="card">
-          <h3>📦 Move this software to another PC</h3>
-          <p class="muted" style="font-size:12.5px">Everything — sales, purchases, customers, banks &amp; cash, prices, stock, the workshop books and the owner password — lives in the single <b>db.json</b> in your data folder. To copy it all to another computer:</p>
-          <ol class="help-steps">
-            <li>Install this same software on the other PC.</li>
-            <li><b>Close the app on both PCs</b> first (so nothing is mid-save while you copy).</li>
-            <li>Copy the whole data folder — <b>${esc(CFG.dataPath)}</b>, the one containing <b>db.json</b> — onto the other PC (e.g. its <b>D:\\</b> drive or a USB stick).</li>
-            <li>On the other PC open <b>Settings → Data folder → Change folder…</b> and pick the folder you just copied. The app shows what it found and asks you to confirm before switching.</li>
-          </ol>
-          <p class="muted" style="font-size:12px">If you copy it to the same default location (<b>D:\\KamarMashaniFS_Data</b>) on the other PC, the app picks it up automatically on first launch — no need to change the folder. To bring later changes across, copy the newer <b>db.json</b> again, or use <b>Backup → Restore</b> below.</p>
-        </div>`;
+    case 'archives':
+      return archiveSettingsHTML();
     case 'owner':
       return `
         <div class="card"><h3>Owner mode &amp; password</h3>
@@ -4347,9 +4194,11 @@ function settingsPane(tab) {
     case 'backup':
       return `
         <div class="card"><h3>Backup &amp; restore</h3>
-          <p class="muted" style="font-size:12.5px">Back up to any folder, the D drive or a USB stick. Restore reads a backup file and replaces all current data — another safe way to move everything to a second PC. A backup is only adopted if the file is valid.</p>
-          <div class="flex"><button class="btn" id="backupNow">Backup now…</button>
-            <button class="btn ghost" id="restoreNow">Restore from backup…</button></div>
+          <p class="muted" style="font-size:12.5px">Download a backup file to this computer, a USB stick or a cloud drive. Restore reads a backup file and replaces all current data; the data it replaces is kept on the server as a recovery copy. A backup is only adopted if the file is valid. Backups and the <b>db.json</b> file from the old desktop app both work.</p>
+          <div class="muted" style="font-size:12px;margin:-4px 0 10px">Loaded now: ${dataCountsLine()}</div>
+          <div class="flex"><button class="btn" id="backupNow">Download backup</button>
+            <button class="btn ghost" id="restoreNow">Restore from backup…</button>
+            <input type="file" id="restoreFile" accept=".json,application/json" hidden></div>
         </div>`;
     case 'reset':
       return `
@@ -4387,12 +4236,11 @@ function bindSettings() {
 /* Wire the handlers for whichever settings module is currently on screen. Every
    lookup is guarded because only one module is rendered at a time. */
 function bindSettingsPane() {
-  bindSyncSettings();
   const saveSet = $('#saveSettings');
   if (saveSet) saveSet.onclick = async () => {
     Object.assign(DB.settings, { stationName:$('#setName').value.trim(), brand:$('#setBrand').value.trim(),
       currency:$('#setCur').value.trim()||'PKR' });
-    if (!(await save())) return false; toast('Settings saved','ok'); $('#dataPathLabel').textContent = CFG.dataPath;
+    if (!(await save())) return false; toast('Settings saved','ok');
   };
   const archNow = $('#archiveNow');
   if (archNow) archNow.onclick = () => {
@@ -4409,68 +4257,6 @@ function bindSettingsPane() {
        'This moves those closed years into archive files and keeps the live book small. Your balances stay exactly the same and the years remain viewable in Reports. Enter the security key to continue.');
   };
 
-  const changePath = $('#changePath');
-  if (changePath) changePath.onclick = async () => {
-    const folder = await window.api.pickFolder();
-    if (!folder) return;
-    const info = await window.api.inspectFolder(folder);
-    const doSwitch = async () => {
-      CFG = await window.api.setDataPath(folder);
-      DB  = await window.api.getDB();
-      closeModal();
-      toast('Data folder changed', 'ok');
-      render(); refreshChrome();
-    };
-    if (info && info.hasDb && info.ok) {
-      // A real book is here — show what it holds and confirm before adopting it.
-      const c = info.counts;
-      const when = info.savedAt ? new Date(info.savedAt).toLocaleString() : 'unknown';
-      $('#modal').innerHTML = `
-        <h2>Load data from this folder?</h2>
-        <div class="modal-sub">${esc(folder)}</div>
-        <div class="hint">This folder already contains a <b>db.json</b> (last saved ${esc(when)}, ${esc(String(info.sizeKB))} KB). Switching makes the app use it from now on.</div>
-        <ul class="kv-list">
-          <li><span>Fuel sales</span><b>${nf(c.fuelSales,0)}</b></li>
-          <li><span>Purchases</span><b>${nf(c.purchases,0)}</b></li>
-          <li><span>Expenses</span><b>${nf(c.expenses,0)}</b></li>
-          <li><span>Customers</span><b>${nf(c.customers,0)}</b></li>
-          <li><span>Cash / bank movements</span><b>${nf(c.ledger,0)}</b></li>
-          <li><span>Bank accounts</span><b>${nf(c.banks,0)}</b></li>
-          <li><span>Workshop entries</span><b>${nf(c.workshop,0)}</b></li>
-        </ul>
-        <div class="modal-actions">
-          <button class="btn ghost" id="mCancel">Cancel</button>
-          <button class="btn" id="mOk">Use this folder</button>
-        </div>`;
-      $('#modalWrap').classList.remove('hidden');
-      $('#mCancel').onclick = closeModal;
-      $('#mOk').onclick = doSwitch;
-    } else if (info && info.hasDb && !info.ok) {
-      // db.json is present but unreadable — refuse to switch, nothing is touched.
-      $('#modal').innerHTML = `
-        <h2>Damaged data file</h2>
-        <div class="modal-sub">${esc(folder)}</div>
-        <div class="hint danger-hint">The <b>db.json</b> in this folder could not be read, so it was <b>not</b> loaded and your current data is untouched. Copy the file again from the other PC — make sure that app was <b>closed</b> while copying — then try once more.</div>
-        <div class="modal-actions"><button class="btn" id="mCancel">OK</button></div>`;
-      $('#modalWrap').classList.remove('hidden');
-      $('#mCancel').onclick = closeModal;
-    } else {
-      // No db.json here — warn that continuing starts a brand-new empty book.
-      $('#modal').innerHTML = `
-        <h2>This folder has no data yet</h2>
-        <div class="modal-sub">${esc(folder)}</div>
-        <div class="hint danger-hint">There is no <b>db.json</b> here. If you meant to load records copied from another PC, press Cancel and pick the folder that actually contains <b>db.json</b>. If you continue, a brand-new <b>empty</b> book is created in this folder.</div>
-        <div class="modal-actions">
-          <button class="btn ghost" id="mCancel">Cancel</button>
-          <button class="btn danger" id="mOk">Create new empty book here</button>
-        </div>`;
-      $('#modalWrap').classList.remove('hidden');
-      $('#mCancel').onclick = closeModal;
-      $('#mOk').onclick = doSwitch;
-    }
-  };
-  const openPath = $('#openPath');
-  if (openPath) openPath.onclick = () => window.api.openPath(CFG.dataPath);
   const saveOwn = $('#saveOwnPw');
   if (saveOwn) saveOwn.onclick = async () => {
     const a = $('#setOwnPw').value, b = $('#setOwnPw2').value;
@@ -4482,20 +4268,23 @@ function bindSettingsPane() {
   };
   const backupNow = $('#backupNow');
   if (backupNow) backupNow.onclick = async () => {
-    const folder = await window.api.pickFolder();
-    if (!folder) return;
-    const dest = await window.api.backupCreate(folder);
-    toast('Backup saved', 'ok');
-    confirmModal('Backup created', dest, () => window.api.openPath(folder), 'Open folder', false);
+    try { await window.api.backupDownload(); toast('Backup downloaded', 'ok'); }
+    catch (err) { toast('Backup failed. ' + err.message, 'bad'); }
   };
+  const restoreFile = $('#restoreFile');
   const restoreNow = $('#restoreNow');
-  if (restoreNow) restoreNow.onclick = async () => {
-    const file = await window.api.backupPickFile();
+  if (restoreNow) restoreNow.onclick = () => restoreFile.click();
+  if (restoreFile) restoreFile.onchange = () => {
+    const file = restoreFile.files[0];
+    restoreFile.value = ''; // picking the same file again still fires
     if (!file) return;
-    confirmModal('Restore this backup?', `This replaces ALL current data with:\n${file}`, async () => {
-      await window.api.backupRestore(file);
-      DB = await window.api.getDB();
-      toast('Data restored','ok'); render();
+    confirmModal('Restore this backup?', `This replaces ALL current data with:\n${file.name}`, async () => {
+      try {
+        await window.api.restore(file);
+        DB = await window.api.getDB();
+        ARCHIVE_CACHE = {};
+        toast('Data restored', 'ok'); render();
+      } catch (err) { toast('Restore failed. ' + err.message, 'bad'); }
     }, 'Restore');
   };
   const resetAll = $('#resetAll');
@@ -4518,8 +4307,10 @@ function bindSettingsPane() {
         toast('Incorrect security key', 'bad');
         return;
       }
-      await window.api.resetData();
-      DB = await window.api.getDB();
+      try {
+        await window.api.resetData();
+        DB = await window.api.getDB();
+      } catch (err) { toast('Reset failed. ' + err.message, 'bad'); return; }
       closeModal();
       toast('All data has been reset', 'ok');
       render();
@@ -4528,88 +4319,6 @@ function bindSettingsPane() {
     key.onkeydown = (e) => { if (e.key === 'Enter') doReset(); };
     setTimeout(() => key.focus(), 30);
   };
-}
-
-/* Wire the Database Sync card. Mutating settings goes through the main process
-   (window.api.setSync) which persists them and (re)starts the timers. */
-function bindSyncSettings() {
-  if (!$('#syncEnabled')) return;   // card not on screen
-
-  const persist = async (patch) => {
-    SYNC = await window.api.setSync(patch);
-    renderSyncChip(SYNC.enabled ? { state: 'idle' } : { state: 'off' });
-    setSyncStateText();
-  };
-
-  $('#syncEnabled').onchange = async (e) => {
-    await persist({ enabled: e.target.checked });
-    render();   // redraw so the card reflects the on/off state cleanly
-  };
-
-  const pickRole = async (role) => {
-    if (!SYNC || SYNC.role === role) return;
-    $('#syncRoleParent').classList.toggle('on', role === 'parent');
-    $('#syncRoleChild').classList.toggle('on', role === 'child');
-    await persist({ role });
-    setSyncStateText(`Role set to ${role === 'child' ? 'Child (downloads)' : 'Parent (uploads)'}.`);
-  };
-  $('#syncRoleParent').onclick = () => pickRole('parent');
-  $('#syncRoleChild').onclick  = () => pickRole('child');
-
-  $('#syncPick').onclick = async () => {
-    const folder = await window.api.pickFolder();
-    if (!folder) return;
-    $('#syncFolder').value = folder;
-    await persist({ folder });
-    setSyncStateText('Folder set. Use "Check folder" to confirm Drive can see it.');
-  };
-
-  $('#syncCheck').onclick = async () => {
-    const folder = $('#syncFolder').value.trim();
-    if (!folder) { setSyncStateText('Choose the shared Drive folder first.', 'err'); return; }
-    setSyncStateText('Checking folder…');
-    const info = await window.api.inspectSync(folder);
-    if (!info.found) {
-      setSyncStateText(`${info.online ? '' : 'Offline · '}${info.reason || 'No sync file yet'}`, info.online ? 'wait' : 'wait');
-    } else {
-      const c = info.counts || {};
-      const when = info.savedAt ? new Date(info.savedAt).toLocaleString() : 'unknown';
-      setSyncStateText(`Found upload from ${info.origin || 'Parent'} (${when}) · ${nf(c.fuelSales||0,0)} sales, ${nf(c.ledger||0,0)} cash moves, ${nf(c.customers||0,0)} customers.`, 'ok');
-    }
-  };
-
-  $('#syncNow').onclick = async () => {
-    if (!SYNC || !SYNC.enabled) { setSyncStateText('Turn Database Sync on first.', 'err'); return; }
-    if (!SYNC.folder) { setSyncStateText('Choose the shared Drive folder first.', 'err'); return; }
-    setSyncStateText('Syncing now…');
-    const r = await window.api.syncNow();
-    if (r && r.ok) {
-      if (r.action === 'pushed') setSyncStateText('Uploaded the current book to Drive.', 'ok');
-      else if (r.action === 'applied') setSyncStateText('Downloaded a newer book from the Parent.', 'ok');
-      else setSyncStateText('Already up to date.', 'ok');
-    } else if (r && r.action === 'waiting') {
-      setSyncStateText(r.reason || 'Waiting for the Parent to upload.', 'wait');
-    } else {
-      setSyncStateText((r && r.reason) || 'Sync did not run.', 'err');
-    }
-  };
-
-  setSyncStateText();
-}
-
-/* Update the one-line status under the sync card (kind: '', 'ok', 'wait', 'err'). */
-function setSyncStateText(msg, kind = '') {
-  const line = $('#syncStateLine'), txt = $('#syncStateText');
-  if (!line || !txt) return;
-  line.classList.remove('ok', 'wait', 'err');
-  if (kind) line.classList.add(kind);
-  if (msg) { txt.textContent = msg; return; }
-  // default summary when no explicit message
-  if (!SYNC || !SYNC.enabled) { txt.textContent = 'Database Sync is off.'; return; }
-  if (!SYNC.folder) { txt.textContent = 'On — now choose the shared Drive folder.'; line.classList.add('wait'); return; }
-  const roleWord = SYNC.role === 'child' ? 'Child — downloads every 1 minute' : 'Parent — uploads every 5 minutes';
-  txt.textContent = `On · ${roleWord}.`;
-  line.classList.add('ok');
 }
 
 /* =========================================================================
@@ -4688,9 +4397,6 @@ function go(view) {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   render();
 }
-function refreshChrome() {
-  $('#dataPathLabel').textContent = CFG.dataPath;
-}
 
 /* Show/hide the app-wide "you are on a past day" warning bar. */
 function updateBackdateBanner() {
@@ -4709,12 +4415,9 @@ function updateArchiveBanner() {
   if (ARCHIVE_NOTICE_OFF) { bar.classList.add('hidden'); return; }
   const now = new Date();
   const pending = pendingArchiveYears();
-  const isChild = SYNC && SYNC.enabled && SYNC.role === 'child';
   let msg = '';
   if (pending.length) {
-    msg = isChild
-      ? `Old years (${pending.join(', ')}) can be archived on the Parent PC to keep things fast.`
-      : `Old years (${pending.join(', ')}) are ready to archive. Open Settings → Data folder → “Archive closed years”.`;
+    msg = `Old years (${pending.join(', ')}) are ready to archive. Open Settings → Archives → “Archive closed years”.`;
   } else if (now.getMonth() === 11) {   // December — gentle year-end nudge
     msg = `Year end is near. Once ${now.getFullYear() - 1} is fully closed, old years are archived automatically to keep the app fast — you can also do it now in Settings.`;
   }
@@ -4740,14 +4443,13 @@ function startClock() {
 }
 
 /* ---------- LOGIN GATE ----------
-   A simple username + password sign-in shown after the splash, before the app
-   can be used. Both credentials are "admin". */
-const APP_CREDENTIALS = { user: 'admin', pass: 'admin' };
-function showLogin() {
+   The server checks the username and password (APP_USER / APP_PASSWORD on the
+   backend). A session lasts until the browser tab closes, or 12 hours. */
+function showLogin(onSignedIn) {
   const login = $('#login');
   if (!login) return;
   const userEl = $('#loginUser'), passEl = $('#loginPass'),
-        errEl  = $('#loginErr'),  form   = $('#loginForm');
+        errEl  = $('#loginErr'),  form   = $('#loginForm'), btn = $('#loginBtn');
   login.classList.remove('hidden');
   setTimeout(() => userEl && userEl.focus(), 80);
   const fail = (msg) => {
@@ -4756,80 +4458,83 @@ function showLogin() {
     setTimeout(() => login.classList.remove('shake'), 420);
     if (passEl) { passEl.value = ''; passEl.focus(); }
   };
-  form.onsubmit = (e) => {
+  form.onsubmit = async (e) => {
     if (e) e.preventDefault();
-    const u = (userEl ? userEl.value : '').trim().toLowerCase();
-    const p = passEl ? passEl.value : '';
-    if (u === APP_CREDENTIALS.user && p === APP_CREDENTIALS.pass) {
-      if (errEl) errEl.textContent = '';
+    const u = userEl.value.trim(), p = passEl.value;
+    if (!u || !p) { fail('Enter your username and password'); return; }
+    if (errEl) errEl.textContent = '';
+    btn.disabled = true; btn.textContent = 'Signing in…';
+    try {
+      await window.api.login(u, p);
+      btn.textContent = 'Loading your data…';
+      await onSignedIn();
       login.classList.add('hide');                         // fade out
       setTimeout(() => { login.classList.add('hidden'); login.classList.remove('hide'); }, 460);
-    } else {
-      fail('Wrong username or password');
+    } catch (err) {
+      fail(err.message);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Sign in';
     }
   };
+}
+
+/* Load the book and open the dashboard. Safe to call again after a failure. */
+async function loadApp() {
+  DB = await window.api.getDB();
+  // Car wash is tracked under the Service Station — drop it as an Other Income
+  // account so it no longer appears as an option (existing records are kept).
+  if (Array.isArray(DB.incomeCategories)) {
+    const before = DB.incomeCategories.length;
+    DB.incomeCategories = DB.incomeCategories.filter(c => String(c).toLowerCase() !== 'car wash');
+    if (DB.incomeCategories.length !== before) await window.api.saveDB(DB);
+  }
+  // Seed FIFO cost layers for tanks created before FIFO existed: one opening
+  // layer per tank from its current stock & cost. Save once if anything seeded.
+  if (Array.isArray(DB.tanks)) {
+    let seeded = false;
+    DB.tanks.forEach(t => { if (!Array.isArray(t.lots)) { ensureLots(t); seeded = true; } });
+    if (seeded) await window.api.saveDB(DB);
+  }
+  applyRole();              // start every session in Employee mode
+  updateBackdateBanner();
+  await refreshArchiveIndex();   // know which closed years already have archives
+  await maybeAutoArchive();      // move any newly-closed years out of the live book
+  updateArchiveBanner();
+  go('dashboard');
 }
 
 async function boot() {
   const splash   = $('#splash');
   const statusEl = $('#splashStatus');
-  const started  = Date.now();
-  const MIN_SPLASH = 4000;   // keep the loading screen up for at least ~4s
-  const setStatus = (msg) => { if (statusEl && splash && !splash.classList.contains('hide')) statusEl.textContent = msg; };
+  const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
+  const hideSplash = () => {
+    if (!splash) return;
+    splash.classList.add('hide');
+    setTimeout(() => splash.remove(), 600);   // remove after the fade-out
+  };
 
-  // Friendly status messages cycle while the (very fast) setup runs underneath.
-  [[600,'Loading your data…'], [1500,'Checking records…'],
-   [2400,'Refreshing balances…'], [3300,'Almost ready…']]
-    .forEach(([t, msg]) => setTimeout(() => setStatus(msg), t));
+  $$('.nav-item').forEach(b => b.onclick = () => go(b.dataset.view));
+  $('#backdateExit').onclick = () => setActiveDate(null);
+  $('#testModeBtn').onclick = toggleTestMode;
+  $('#roleSwitch').onclick = toggleRole;
+  $('#signOut').onclick = () => confirmModal('Sign out?', 'You will need the username and password to sign in again.', () => window.api.logout(), 'Sign out', false);
+  const archDismiss = $('#archiveBarDismiss');
+  if (archDismiss) archDismiss.onclick = () => { ARCHIVE_NOTICE_OFF = true; updateArchiveBanner(); };
+  startClock();
 
-  try {
-    setStatus('Loading settings…');
-    CFG = await window.api.getConfig();
-    DB  = await window.api.getDB();
-    SYNC = await window.api.getSync();
-    // Car wash is tracked under the Service Station — drop it as an Other Income
-    // account so it no longer appears as an option (existing records are kept).
-    if (Array.isArray(DB.incomeCategories)) {
-      const before = DB.incomeCategories.length;
-      DB.incomeCategories = DB.incomeCategories.filter(c => String(c).toLowerCase() !== 'car wash');
-      if (DB.incomeCategories.length !== before) await window.api.saveDB(DB);
-    }
-    // Seed FIFO cost layers for tanks created before FIFO existed: one opening
-    // layer per tank from its current stock & cost. Save once if anything seeded.
-    if (Array.isArray(DB.tanks)) {
-      let seeded = false;
-      DB.tanks.forEach(t => { if (!Array.isArray(t.lots)) { ensureLots(t); seeded = true; } });
-      if (seeded) await window.api.saveDB(DB);
-    }
-    $$('.nav-item').forEach(b => b.onclick = () => go(b.dataset.view));
-    $('#backdateExit').onclick = () => setActiveDate(null);
-    $('#testModeBtn').onclick = toggleTestMode;
-    $('#roleSwitch').onclick = toggleRole;
-    const archDismiss = $('#archiveBarDismiss');
-    if (archDismiss) archDismiss.onclick = () => { ARCHIVE_NOTICE_OFF = true; updateArchiveBanner(); };
-    applyRole();              // start every session in Employee mode
-    wireSync();               // listen for sync events + paint the topbar chip
-    renderSyncChip(SYNC && SYNC.enabled && SYNC.folder ? { state: 'idle' } : { state: 'off' });
-    refreshChrome();
-    updateBackdateBanner();
-    startClock();
-    await refreshArchiveIndex();   // know which closed years already have archive files
-    await maybeAutoArchive();      // move any newly-closed years out of the live book
-    updateArchiveBanner();
-    go('dashboard');          // app is fully built behind the splash
-  } catch (e) {
-    setStatus('Could not load data — starting anyway…');
+  // A free server sleeps when idle and can take a while to wake: say so instead of looking frozen.
+  setStatus('Connecting to server…');
+  const slow = setTimeout(() => setStatus('Waking up the server. This can take up to a minute after a quiet period…'), 3000);
+  const awake = await window.api.wake();
+  clearTimeout(slow);
+
+  if (window.api.hasSession()) {
+    setStatus('Loading your data…');
+    try { await loadApp(); hideSplash(); return; }
+    catch { /* fall through: the sign-in screen shows errors and retries */ }
   }
-
-  // Hide the splash only once setup is done AND the minimum time has passed.
-  const wait = Math.max(0, MIN_SPLASH - (Date.now() - started));
-  setTimeout(() => {
-    setStatus('Ready');
-    showLogin();                                // reveal the login gate beneath the splash
-    if (splash) {
-      splash.classList.add('hide');
-      setTimeout(() => splash.remove(), 600);   // remove after the fade-out
-    }
-  }, wait);
+  setStatus(awake ? 'Ready' : 'Server not reachable yet');
+  showLogin(loadApp);
+  hideSplash();
 }
 boot();

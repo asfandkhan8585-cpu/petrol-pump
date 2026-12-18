@@ -1,0 +1,19 @@
+{
+  "name": "fuelflow-backend",
+  "private": true,
+  "description": "FuelFlow API: stores the station book in PostgreSQL",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/api.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17"
+  }
+}

@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FuelFlow</title>
+  <meta name="theme-color" content="#FBCE07" />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="preload" href="logo.webp" as="image" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -21,14 +24,14 @@
 
   <!-- Login gate: shown after the splash; the app stays hidden until sign-in -->
   <div id="login" class="login hidden">
-    <form class="login-card" id="loginForm" autocomplete="off">
+    <form class="login-card" id="loginForm">
       <div class="login-logo"><img src="logo.webp" alt="Shell" /></div>
       <div class="login-name">FuelFlow</div>
       <div class="login-sub">Please sign in to continue</div>
       <label class="login-field"><span>Username</span>
-        <input id="loginUser" type="text" autocomplete="off" placeholder="Username" /></label>
+        <input id="loginUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username" /></label>
       <label class="login-field"><span>Password</span>
-        <input id="loginPass" type="password" autocomplete="off" placeholder="Password" /></label>
+        <input id="loginPass" type="password" autocomplete="current-password" placeholder="Password" /></label>
       <div class="login-err" id="loginErr"></div>
       <button class="btn login-btn" id="loginBtn" type="submit">Sign in</button>
     </form>
@@ -76,7 +79,7 @@
           <span class="role-label" id="roleLabel">Employee mode</span>
           <span class="role-action" id="roleAction">switch ▸</span>
         </button>
-        <div class="datapath" id="dataPathLabel">—</div>
+        <button class="signout" id="signOut" type="button">⎋ Sign out</button>
       </div>
     </aside>
 
@@ -92,10 +95,6 @@
           <span class="muted" id="viewSub"></span>
         </div>
         <div class="topbar-right">
-          <button class="sync-chip hidden" id="syncChip" title="Database sync">
-            <span class="sync-ic" id="syncIc">⟳</span>
-            <span class="sync-tx" id="syncTx">Sync</span>
-          </button>
           <div class="clock" id="clock"></div>
           <button class="btn ghost" id="saveBtn" title="All changes save automatically">Saved</button>
           <div id="topbarDatePick"></div>
@@ -121,13 +120,15 @@
   </div>
 
   <!-- Toast -->
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <!-- Modal -->
   <div id="modalWrap" class="modal-wrap hidden">
     <div class="modal" id="modal"></div>
   </div>
 
+  <script src="config.js"></script>
+  <script src="api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

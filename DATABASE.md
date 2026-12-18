@@ -1,52 +1,52 @@
-# Local database reliability
+# Database reliability
 
-FuelFlow continues to use `db.json` locally. No server or internet connection is
-needed. This update does not change transaction arithmetic, FIFO, cash/bank
-definitions, customer balances, supplier payables or the physical station layout.
+FuelFlow stores its book in PostgreSQL through the API in `backend/`. This does not
+change transaction arithmetic, FIFO, cash/bank definitions, customer balances,
+supplier payables or the physical station layout.
 
-`src/storage.js` owns structural validation, legacy default filling, durable
-temporary-file writes and atomic replacement. Unknown fields are retained and
-existing numerical values are never recalculated. Unsupported database versions,
-invalid collection shapes and non-finite numbers are rejected before writing.
-Missing supported legacy collections and settings are filled idempotently.
+## Tables
 
-An unreadable or malformed database now produces an error instead of opening an
-empty writable book. Check the data folder, permissions and disk, or restore a
-valid JSON backup. The original file is left untouched.
+| Table | Holds |
+|---|---|
+| `book` | One row (`id = 1`): the whole live book as `jsonb` (the shape of the old `db.json`), its revision `rev` and `saved_at`. |
+| `archives` | One row per closed year: `{ meta, families }` exactly as the desktop `archive-YYYY.json` files. |
+| `recovery` | Copy of whatever restore, reset or an archive replacement overwrote, with the reason and time. Never pruned automatically. |
 
-Restore, reset and sync replacements preserve the previous file under
-`_recovery/`. Archive replacement also preserves the previous archive under its
-folder's `_recovery/`. A failed recovery copy prevents replacement. Keep these
-copies until the replacement has been verified; they are not automatically pruned.
-Copy the entire data folder, including `archives/`, for a complete manual backup.
-The Settings JSON backup still contains the live book only.
+Tables are created, and the default book (hardware only, no business data) inserted,
+when the server starts. Startup also fills collections or settings that were added to
+`defaultDB()` after the stored book was saved. An invalid stored book stops startup
+instead of being replaced.
 
-Writes flush the temporary file before renaming. Windows locks are retried; if
-replacement still fails, the previous file remains intact and the error is
-reported. There is no in-place overwrite fallback. Config and backup output also
-use atomic replacement. Only one application instance runs at a time, and Child
-mode refuses restore, reset and archive writes as well as normal saves.
+## Saving
 
-Run `npm test` for storage failure/recovery checks and existing sync/archive tests.
-The existing local book was also validated read-only. No production records were
-changed as part of this update.
+`backend/src/storage.js` validates every book before it is written: `meta` and
+`settings` objects, `meta.version === 1`, array collections holding objects, station
+hardware present. Unknown fields are kept and no numerical value is recalculated.
+Invalid books are refused with HTTP 400 and the stored book is unchanged.
+
+Every save carries the revision it was based on. The update only applies when that
+revision is still current (`UPDATE … WHERE rev = $base`), so two PCs can never silently
+overwrite each other: the later one gets HTTP 409, its screen reloads the saved book and
+the operator re-enters the change. The browser locks input while a save is in flight and
+discards the unsaved change on any failure, exactly as the desktop app did.
+
+Restore and reset write the recovery copy and the new book in one SQL statement, so
+both happen or neither does.
+
+## Backups
+
+**Download backup** returns the live book with the owner password encrypted
+(`backend/src/ownersecret.js`, same format as the desktop app, so old backups restore).
+Archived years are not in that file; they stay in the `archives` table. Use your
+PostgreSQL provider's backups as well for a complete copy.
 
 ## Remaining architectural limits
 
-This is persistence hardening, not a relational database migration. The renderer
-still loads and submits the whole book and reports still scan arrays. Archive
-files and the live book are not committed as a single filesystem transaction.
-Archiving stages the live changes, checks write acknowledgments and preserves
-the live book on failure. Retries and merged reports deduplicate transaction IDs
-so partially written archives do not count the same transaction twice. Normal
-entry actions await save confirmation; failures reload the saved book before
-allowing more edits. If that reload fails, editing stays locked until restart. The single
-instance guard does not coordinate different PCs writing the same data folder;
-keep each PC's live data local and use the existing Parent/Child transport.
-Disk flushing reduces risk but does not guarantee survival of every hardware or
-power failure. Recovery files on the same disk do not replace external backups.
+The browser still loads and submits the whole book, and reports still scan arrays.
+Year-end archiving keeps the live book small, and saves are gzip-compressed, so this
+stays fast for years of station data. Archive rows and the live book are written in
+separate requests: archiving writes each year first and the reduced book last, and
+retries deduplicate transaction IDs, so a failure part-way never double-counts.
 
-A future SQLite migration should introduce versioned tables, indexed report
-queries and transaction-level commands, with regression tests against the actual
-sale, undo, purchase and repayment handlers before replacing the renderer's
-whole-book save interface. Those changes are not implemented in this update.
+Run `npm test` for the accounting regression tests and the API tests against an
+in-process PostgreSQL.
