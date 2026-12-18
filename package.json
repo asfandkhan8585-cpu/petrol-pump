@@ -7,7 +7,7 @@
   "author": "Kamar Mashani F/S",
   "license": "UNLICENSED",
   "scripts": {
-    "test": "node tests/test-archive.js && node tests/test-persistence.js && node tests/test-backdate.js && npm --prefix backend test",
+    "test": "node tests/test-structure.js && node tests/test-archive.js && node tests/test-persistence.js && node tests/test-backdate.js && npm --prefix backend test",
     "dev:backend": "npm --prefix backend start",
     "dev:frontend": "npx --yes serve -l 5173 frontend"
   },

@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { promisify } = require('util');
 const { defaultDB } = require('./defaultdb');
-const { migrate } = require('./storage');
+const { migrate, validatePatch } = require('./storage');
 const { protectDb, unprotectDb } = require('./ownersecret');
 
 const gzip = promisify(zlib.gzip);
@@ -81,6 +81,14 @@ function createApi({ repo, user, password, secret, origins = ['*'], ready = asyn
       return JSON.stringify(next);
     } catch (err) { throw new HttpError(400, err.message); }
   };
+  const checkedPatch = (patch) => {
+    try { return JSON.stringify(validatePatch(patch, defaultDB())); }
+    catch (err) { throw new HttpError(400, err.message); }
+  };
+  const revision = (rev) => {
+    if (!/^\d+$/.test(String(rev))) throw new HttpError(400, 'Bad revision.');
+    return String(rev);
+  };
   const year = (s) => {
     const y = Number(s);
     if (!Number.isInteger(y) || y < 1901 || y > 9999) throw new HttpError(400, 'Bad archive year.');
@@ -92,7 +100,7 @@ function createApi({ repo, user, password, secret, origins = ['*'], ready = asyn
     const m = req.method;
 
     if (m === 'GET' && (path === '/api/health' || path === '')) {
-      await repo.getBook(); // also wakes a sleeping free-tier database
+      await repo.ping(); // also wakes a sleeping database, without reading the book
       return send(req, res, 200, { ok: true });
     }
 
@@ -113,12 +121,23 @@ function createApi({ repo, user, password, secret, origins = ['*'], ready = asyn
     if (!authed(req)) throw new HttpError(401, 'Please sign in again.');
 
     if (m === 'GET' && path === '/api/db') {
+      // The revision is the ETag: an unchanged book costs one tiny query and no download.
+      const cache = { 'Cache-Control': 'private, no-cache' };
+      const since = req.headers['if-none-match'];
+      if (since) {
+        const rev = await repo.getRev();
+        if (since === `"${rev}"`) { res.writeHead(304, { ETag: since, ...cache }); return res.end(); }
+      }
       const b = await repo.getBook();
-      return send(req, res, 200, `{"rev":"${b.rev}","db":${b.data}}`);
+      return send(req, res, 200, `{"rev":"${b.rev}","db":${b.data}}`, { ETag: `"${b.rev}"`, ...cache });
     }
     if (m === 'PUT' && path === '/api/db') {
-      const { rev, db } = await readJson(req);
-      const next = await repo.saveBook(checkedBook(db), rev);
+      // { rev, patch } carries only the changed collections; { rev, db } replaces the whole book.
+      const { rev, db, patch } = await readJson(req);
+      const base = revision(rev);
+      const next = patch !== undefined
+        ? await repo.patchBook(checkedPatch(patch), base, new Date().toISOString())
+        : await repo.saveBook(checkedBook(db), base);
       if (next === null) throw new HttpError(409, 'Another device saved changes first.');
       return send(req, res, 200, { ok: true, rev: next });
     }

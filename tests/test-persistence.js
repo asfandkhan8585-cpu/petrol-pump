@@ -17,7 +17,11 @@ function harness() {
   const c = vm.createContext({ console, Date, Math, structuredClone, setTimeout() {}, clearTimeout() {},
     document: { querySelector: element, querySelectorAll: () => [], addEventListener() {} }, window: { api: {} } });
   c.defaultDB = require('../backend/src/defaultdb').defaultDB;
-  vm.runInContext(fs.readFileSync(path.join(root, 'frontend/app.js'), 'utf8').replace(/boot\(\);\s*$/, ''), c);
+  // Load the real frontend modules in the same order index.html does.
+  const html = fs.readFileSync(path.join(root, 'frontend/index.html'), 'utf8');
+  const files = [...html.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)].map(m => m[1]);
+  const source = files.map(f => fs.readFileSync(path.join(root, 'frontend', f), 'utf8')).join('\n');
+  vm.runInContext(source.replace(/boot\(\);\s*$/, ''), c);
   return c;
 }
 async function run() {

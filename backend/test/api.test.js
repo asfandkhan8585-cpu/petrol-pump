@@ -98,6 +98,36 @@ const { defaultDB } = require('../src/defaultdb');
     assert.equal((await call('PUT', '/api/archives/2021', { meta: {} })).status, 400);
     assert.equal((await pg.query("SELECT count(*)::int AS n FROM recovery WHERE reason = 'archive-2020'")).rows[0].n, 1);
 
+    // Patch saves: only changed collections are sent; everything else is kept
+    r = await call('GET', '/api/db');
+    const before = r.body;
+    r = await call('PUT', '/api/db', { rev: before.rev, patch: { expenses: [{ id: 'e1', amount: 7, date: '2026-01-01' }], brandNew: { ok: 1 } } });
+    assert.equal(r.status, 200);
+    let after = (await call('GET', '/api/db')).body;
+    assert.equal(after.rev, String(Number(before.rev) + 1));
+    assert.equal(after.db.expenses[0].amount, 7);
+    assert.deepEqual(after.db.ledger, before.db.ledger, 'untouched collections are kept');
+    assert.deepEqual(after.db.tanks, before.db.tanks);
+    assert.deepEqual(after.db.brandNew, { ok: 1 });
+    assert.notEqual(after.db.meta.savedAt, before.db.meta.savedAt, 'savedAt is stamped by the server');
+    assert.equal((await call('PUT', '/api/db', { rev: before.rev, patch: { expenses: [] } })).status, 409, 'stale patch refused');
+    for (const bad of [{}, { ledger: {} }, { ledger: [null] }, { meta: { version: 9 } }, { settings: [] }, { tanks: 'x' }]) {
+      assert.equal((await call('PUT', '/api/db', { rev: after.rev, patch: bad })).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await call('PUT', '/api/db', { rev: 'abc', patch: { expenses: [] } })).status, 400, 'bad revision');
+    // restore the earlier state for the checks below
+    await call('PUT', '/api/db', { rev: after.rev, patch: { expenses: [], brandNew: null } });
+
+    // Reload with an unchanged book is a 304 (ETag = revision); a change gives a full reply
+    const cur = await fetch(base + '/api/db', { headers: { authorization: 'Bearer ' + token } });
+    const etag = cur.headers.get('etag');
+    assert.match(etag, /^"\d+"$/);
+    const same = await fetch(base + '/api/db', { headers: { authorization: 'Bearer ' + token, 'if-none-match': etag } });
+    assert.equal(same.status, 304);
+    await call('PUT', '/api/db', { rev: etag.slice(1, -1), patch: { expenses: [] } });
+    const changed = await fetch(base + '/api/db', { headers: { authorization: 'Bearer ' + token, 'if-none-match': etag } });
+    assert.equal(changed.status, 200);
+
     // A book saved before newer defaults existed is filled in on server start
     await pg.query("UPDATE book SET data = data - 'suppliers'");
     await repo.init();
@@ -125,7 +155,7 @@ const { defaultDB } = require('../src/defaultdb');
       assert.match((await r3.json()).error, /not reachable/);
     } finally { down.close(); }
 
-    console.log('API checks passed: auth, revision conflicts, validation, gzip, backup/restore/reset with recovery, archives, throttle shared across instances, 503 when the database is down.');
+    console.log('API checks passed: auth, patch saves, ETag reloads, revision conflicts, validation, gzip, backup/restore/reset with recovery, archives, throttle shared across instances, 503 when the database is down.');
   } finally {
     server.close();
     await pg.close();

@@ -152,8 +152,6 @@ body.role-employee .owner-only{display:none !important}
 .backdate-bar .btn{margin-left:auto}
 @keyframes bdpulse{0%,100%{opacity:1}50%{opacity:.35}}
 /* Archive reminder reuses the bar layout but in a calmer, informational tone. */
-.archive-bar{background:#fff7e0;border-bottom:1px solid #f0dca6;color:#7a5c00}
-.archive-bar .bd-dot{background:#e0a800}
 /* Record Sale: keep content scrollable but hide the bar */
 .content.hide-scroll{scrollbar-width:none;-ms-overflow-style:none}
 .content.hide-scroll::-webkit-scrollbar{width:0;height:0;display:none}

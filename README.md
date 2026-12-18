@@ -8,7 +8,7 @@ so every PC and phone sees the same up-to-date book.
 frontend/   static site (HTML, CSS, JS — no build step)        → served by Vercel
 api/        one Vercel serverless function = the whole API     → runs on Vercel
 backend/    API code (shared) + optional standalone server     → PostgreSQL on Neon
-tests/      accounting regression tests for frontend/app.js
+tests/      accounting regression tests for the frontend modules
 ```
 
 Everything lives on one Vercel site (the page and `/api/…` share an address), with a free
@@ -55,7 +55,7 @@ Neon PostgreSQL database behind it. No server sleeps, and no card is needed.
   cash book, sales by category, fuel by tank, expenses, bank/cash ledger, receivables and
   purchases. Every report can be **downloaded as a properly structured PDF**, printed, or
   exported to **CSV**.
-- **Settings** — station info, year-end archives, owner password, **download a backup**,
+- **Settings** — station info, owner password, **download a backup**,
   restore from a backup file (old desktop `db.json` files work too), and a **reset** button
   (security key) that wipes all data back to empty. Restore and reset keep a recovery copy
   of the replaced data in the database.
@@ -131,14 +131,14 @@ From a terminal instead: `npx vercel link`, `npx vercel env add …`, `npx verce
 
 ### 4.3 Bring over your existing data
 
-Sign in, open **Settings → Backup & restore → Restore from backup…** and pick your old
-`D:\KamarMashaniFS_Data\db.json` (or any backup file from the desktop app). Old years are
-archived automatically afterwards.
+Sign in, open **Settings → Backup & restore → Restore from backup…** and pick the `db.json`
+file (or any backup file) from the earlier desktop version of FuelFlow. Old years are moved out
+of the live book automatically afterwards.
 
 ### Limits to know
 
 - Vercel's free plan allows a request or response body of about 4.5 MB. Saves are
-  compressed (typically 10× smaller) and year-end archiving keeps the live book small, so
+  compressed (typically 10× smaller), only changed parts are sent, and old years are moved out of the live book automatically, so
   this lasts for years of normal station data.
 - Neon's free database pauses when idle and wakes in under a second on the next request.
 

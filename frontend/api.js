@@ -5,6 +5,8 @@
   const BASE = String(window.FUELFLOW_API || '').replace(/\/+$/, '');
   const TOKEN = 'fuelflow.token';
   let rev = null; // revision of the book last loaded/saved; the server rejects stale saves
+  let snap = {};  // per top-level collection: its JSON as the server has it, to send only changes
+  const snapshot = (db) => Object.fromEntries(Object.keys(db).map(k => [k, JSON.stringify(db[k])]));
 
   async function call(method, path, body) {
     const headers = {};
@@ -58,12 +60,18 @@
     async getDB() {
       const r = await call('GET', '/api/db');
       rev = r.rev;
+      snap = snapshot(r.db);
       return r.db;
     },
     async saveDB(db) {
       try {
-        const r = await call('PUT', '/api/db', { rev, db });
+        // Only the collections that changed since the last load/save go over the wire.
+        const now = snapshot(db), patch = {};
+        for (const k of Object.keys(now)) if (now[k] !== snap[k]) patch[k] = db[k];
+        if (!Object.keys(patch).length) return { ok: true };
+        const r = await call('PUT', '/api/db', { rev, patch });
         rev = r.rev;
+        snap = now;
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err.status === 409

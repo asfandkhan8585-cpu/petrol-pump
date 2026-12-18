@@ -9,7 +9,7 @@
         reports read the same as they always did.
 
    The archive algorithm here is a faithful mirror of runArchive()/buildMergedDB()
-   in frontend/app.js (which runs in the browser and can't be required directly).
+   in frontend/js/ (which runs in the browser and can't be required directly).
 
    Run:  node tools/test-archive.js
    ========================================================================= */
@@ -22,7 +22,7 @@ function check(name, cond) {
   else { console.error('  ✗ ' + name); throw new Error('FAILED: ' + name); }
 }
 
-/* ---- money definitions copied verbatim from frontend/app.js ---- */
+/* ---- money definitions copied verbatim from frontend/js/ ---- */
 const isCashDrawer = (l) => l.account === 'cash' && l.refType !== 'purchase';
 const ledgerSum = (db, fn) => db.ledger.filter(fn).reduce((a, l) => a + (l.dir === 'in' ? l.amount : -l.amount), 0);
 const cashInHand = (db) => +ledgerSum(db, isCashDrawer).toFixed(2);

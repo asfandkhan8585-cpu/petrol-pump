@@ -42,6 +42,12 @@ function createRepo(query) {
       if (after !== before) await query('UPDATE book SET data = $1::text::jsonb WHERE id = 1', [after]);
     },
 
+    async ping() { await query('SELECT 1'); },
+    async getRev() {
+      const { rows } = await query('SELECT rev::text AS rev FROM book WHERE id = 1');
+      return rows[0].rev;
+    },
+
     // Data stays text on the way out: no parse/stringify round trip on the hot path.
     async getBook() {
       const { rows } = await query('SELECT data::text AS data, rev::text AS rev FROM book WHERE id = 1');
@@ -53,6 +59,15 @@ function createRepo(query) {
       const { rows } = await query(
         `UPDATE book SET data = $1::text::jsonb, rev = rev + 1, saved_at = now()
          WHERE id = 1 AND rev = $2::text::bigint RETURNING rev::text AS rev`, [json, String(baseRev)]);
+      return rows[0] ? rows[0].rev : null;
+    },
+
+    // Same, but merges only the changed top-level collections into the stored book.
+    async patchBook(patchJson, baseRev, savedAt) {
+      const { rows } = await query(
+        `UPDATE book SET data = jsonb_set(data || $1::text::jsonb, '{meta,savedAt}', to_jsonb($3::text)),
+                         rev = rev + 1, saved_at = now()
+         WHERE id = 1 AND rev = $2::text::bigint RETURNING rev::text AS rev`, [patchJson, String(baseRev), savedAt]);
       return rows[0] ? rows[0].rev : null;
     },
 

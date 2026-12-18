@@ -25,6 +25,8 @@ instead of being replaced.
 hardware present. Unknown fields are kept and no numerical value is recalculated.
 Invalid books are refused with HTTP 400 and the stored book is unchanged.
 
+The browser sends only the top-level collections that changed since its last load or save (`{rev, patch}`); a save with no changes sends nothing. The server validates just those collections with the same rules, merges them into the stored book in one statement (`data || patch`) and stamps `meta.savedAt` itself. `{rev, db}` still replaces the whole book. Reading the book returns the revision as an ETag, so reloading an unchanged book costs one tiny query and no download. The health check runs `SELECT 1` instead of reading the book.
+
 Every save carries the revision it was based on. The update only applies when that
 revision is still current (`UPDATE … WHERE rev = $base`), so two PCs can never silently
 overwrite each other: the later one gets HTTP 409, its screen reloads the saved book and

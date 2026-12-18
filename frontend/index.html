@@ -108,13 +108,6 @@
         <button class="btn sm" id="backdateExit">Return to today</button>
       </div>
 
-      <!-- Year-end archive reminder: shown when old years are ready to archive -->
-      <div id="archiveBar" class="backdate-bar archive-bar hidden">
-        <span class="bd-dot"></span>
-        <span class="bd-text" id="archiveText">—</span>
-        <button class="btn sm ghost" id="archiveBarDismiss">Dismiss</button>
-      </div>
-
       <section class="content" id="content"><!-- views injected here --></section>
     </main>
   </div>
@@ -129,6 +122,31 @@
 
   <script src="config.js"></script>
   <script src="api.js"></script>
-  <script src="app.js"></script>
+  <!-- Feature modules share one global scope and MUST load in this order (tests read this list). -->
+  <script src="js/core.js"></script>
+  <script src="js/fifo.js"></script>
+  <script src="js/pdf.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/access.js"></script>
+  <script src="js/sale.js"></script>
+  <script src="js/shift.js"></script>
+  <script src="js/tanks.js"></script>
+  <script src="js/prices.js"></script>
+  <script src="js/purchases.js"></script>
+  <script src="js/workshop.js"></script>
+  <script src="js/credit.js"></script>
+  <script src="js/suppliers.js"></script>
+  <script src="js/expenses.js"></script>
+  <script src="js/income.js"></script>
+  <script src="js/banks.js"></script>
+  <script src="js/archive.js"></script>
+  <script src="js/reports.js"></script>
+  <script src="js/report-universal.js"></script>
+  <script src="js/report-sale.js"></script>
+  <script src="js/report-sheets.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/router.js"></script>
+  <script src="js/login.js"></script>
+  <script src="js/boot.js"></script>
 </body>
 </html>

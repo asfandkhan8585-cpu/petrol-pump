@@ -38,7 +38,12 @@ The following are deliberate current decisions:
 ## Repository map
 
 - `frontend/index.html` — page shell: splash, login gate, sidebar, top bar, content mount, modal, toast.
-- `frontend/app.js` — the application and nearly all business logic: global state, views, forms, inventory and accounting rules, reports, archives, roles, login, routing, boot.
+- `frontend/js/*.js` — the application, split by feature into 25 classic scripts that share one global scope and load in the order listed in `index.html`:
+  - foundation: `core` (state, helpers, money engine, saving, toast, modal, table builder), `fifo` (stock cost layers, pure functions), `pdf` (report PDF builder)
+  - screens: `dashboard`, `access` (security key, owner/employee mode, test mode), `sale`, `shift`, `tanks`, `prices`, `purchases`, `workshop`, `credit`, `suppliers`, `expenses`, `income`, `banks`
+  - history: `archive` (year-end archiving and report-time reconstruction), `reports`, `report-universal`, `report-sale`, `report-sheets`
+  - shell: `settings`, `router`, `login`, `boot` (must load last)
+  - A screen file defines its `VIEWS.x`/`SUB.x`, its `bindX` handlers and its own filters; shared rules (ledger, FIFO, stamping) live in `core`/`fifo`. To add a screen, create `js/<name>.js`, add one `<script>` line to `index.html`, and register it in `BINDERS`/`TITLES` in `router.js`. `npm test` fails if a file is not loaded, or two files define the same name.
 - `frontend/api.js` — `window.api`: the same interface the desktop preload exposed (`getDB`, `saveDB`, `listArchives`, `loadArchive`, `writeArchive`, …) implemented with `fetch`. Holds the book revision and gzip-compresses large saves.
 - `frontend/config.js` — API address (`window.FUELFLOW_API`); empty = same site (`/api/...`), the Vercel setup.
 - `api/[...path].js` — Vercel serverless entry; `vercel.json` sets output folder, region `sin1`, headers; `.vercelignore` keeps data and tests out of uploads. Do not put a `render.yaml` in the repo root: Vercel then sees two services and refuses to deploy.
@@ -51,7 +56,7 @@ The following are deliberate current decisions:
 - `backend/src/storage.js` — book validation and idempotent default filling.
 - `backend/src/ownersecret.js` — owner-password encryption for backup files.
 - `backend/test/api.test.js` — API tests over HTTP against PGlite (in-process PostgreSQL).
-- `tests/` — accounting regression tests that run `frontend/app.js` in a Node `vm`.
+- `tests/` — accounting regression tests that run the real `frontend/js/` modules (in `index.html` order) in a Node `vm`, plus `test-structure.js` guarding the module layout.
 - `backend/render.yaml.example` — optional Render Blueprint (copy to the root to use it).
 - `KamarMashaniFS_Data/`, `_data-backups/`, `release/` — local leftovers of the desktop app, git-ignored. Never commit them.
 
@@ -62,20 +67,20 @@ npm --prefix backend install
 npm test                 # all accounting + API tests
 npm run dev:backend      # needs DATABASE_URL, APP_PASSWORD, SESSION_SECRET
 npm run dev:frontend     # http://localhost:5173, talks to http://localhost:3000
-node --check frontend/app.js
+for f in frontend/js/*.js; do node --check $f; done
 ```
 
 ## How the pieces talk
 
-`app.js` keeps the active book in the global `DB` object. Most operations mutate `DB`, call `save()`, show a toast and redraw. `save()` sends the whole book with the revision it was loaded at; the server refuses a stale revision (409), and `save()` then reloads the saved book and discards the unsaved change. While a save is in flight, all clicks and keys are blocked.
+The frontend keeps the active book in the global `DB` object. Most operations mutate `DB`, call `save()`, show a toast and redraw. `save()` sends only the top-level collections that changed (`{rev, patch}`) with the revision it was loaded at; the server refuses a stale revision (409), and `save()` then reloads the saved book and discards the unsaved change. While a save is in flight, all clicks and keys are blocked.
 
 Routes (all except health and login need the bearer token):
 
 | Route | Purpose |
 |---|---|
-| `GET /api/health` | wake check; also touches the database |
+| `GET /api/health` | wake check; runs `SELECT 1` (does not read the book) |
 | `POST /api/login` | `{user, pass}` → `{token}`; 5 wrong tries per IP (50 overall) lock for 15 min, counted in the `login_fails` table so all serverless instances share it |
-| `GET /api/db`, `PUT /api/db` | load `{rev, db}` / save `{rev, db}` |
+| `GET /api/db`, `PUT /api/db` | load `{rev, db}` (ETag = revision; `If-None-Match` gives a 304) / save `{rev, patch}` (changed collections) or `{rev, db}` (whole book) |
 | `GET /api/backup`, `POST /api/restore`, `POST /api/reset` | backup download, restore, reset (with recovery copy) |
 | `GET /api/archives`, `GET/PUT /api/archives/:year` | archive index, read, write |
 
@@ -380,15 +385,15 @@ Current report families include:
 
 Reports can be rendered on screen, exported to CSV, printed, or saved as PDF.
 
-PDF generation does not print the live UI blindly. `app.js` builds a standalone HTML document and `window.api.printHTML` prints it from a hidden iframe; the browser's print window offers **Save as PDF**.
+PDF generation does not print the live UI blindly. `pdf.js` builds a standalone HTML document and `window.api.printHTML` prints it from a hidden iframe; the browser's print window offers **Save as PDF**.
 
 CSV generation escapes quotes and produces report-specific rows. When changing report calculations, keep on-screen, CSV, and PDF totals consistent.
 
 ## Year-end archives
 
-To keep the live book small, the program keeps the current and previous year live and archives older closed years. With the current date in year `Y`, records from years `<= Y - 2` are eligible.
+There is no archive screen: archiving runs silently after sign-in (`maybeAutoArchive`) and its only purpose is to keep the live book, and therefore every save and load, small. Reports pull archived years back in transparently. Do not re-add archive notices or buttons; failures are silent and retried at the next sign-in.
 
-Archive-aware families are listed in `ARCHIVE_FAMILIES` in `frontend/app.js`. They include sales, purchases, expenses, income, receipts, customer credit, supplier payments, ledger movements, transfers, drawings, workshop entries, and shifts.
+Archive-aware families are listed in `ARCHIVE_FAMILIES` in `frontend/js/archive.js`. They include sales, purchases, expenses, income, receipts, customer credit, supplier payments, ledger movements, transfers, drawings, workshop entries, and shifts.
 
 Archive process:
 
@@ -456,6 +461,7 @@ When adding user-controlled text to HTML templates, use the existing `esc()` hel
 `npm test` runs:
 
 - `tests/test-archive.js` — eligible-year selection, cash and multi-bank preservation, exact reconstruction, idempotency.
+- `tests/test-structure.js` — every `js/` file is loaded once, none orphaned, no duplicate top-level names across modules.
 - `tests/test-persistence.js` — payment modes, FIFO/undo, test mode, failed/rejected/pending saves, archive failures and retry deduplication, using the real `frontend/app.js`.
 - `tests/test-backdate.js` — back-dated date/time entry across modules and real undo order.
 - `backend/test/api.test.js` — auth, token forgery, revision conflicts, validation, gzip, backup/restore/reset with recovery copies, archives, startup default filling, login throttle.
@@ -466,7 +472,7 @@ These must stay green after related changes.
 
 These are useful facts for future work, not authorization to change behavior:
 
-- `frontend/app.js` is a large monolithic renderer file containing most UI and domain behavior.
+- The frontend modules share one global scope (no bundler, no imports), so a name defined in one file is visible to all; `test-structure.js` catches duplicate names, not misuse. Splitting into ES modules would need a build step.
 - The database uses one in-memory object and whole-file JSON saves.
 - Top-level default keys and nested settings are forward-filled, while there is no formal general migration framework.
 - Sign-in is enforced by the server; owner/employee roles and the security key are enforced only in the browser by owner choice, so any signed-in user can technically call every API route.
