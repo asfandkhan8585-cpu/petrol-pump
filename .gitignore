@@ -1,0 +1,11 @@
+node_modules/
+release/
+*.log
+.DS_Store
+# real station data and backups: never commit
+KamarMashaniFS_Data/
+_data-backups/
+# local IDE / agent config
+.idea/
+.junie/
+.claude/settings.local.json

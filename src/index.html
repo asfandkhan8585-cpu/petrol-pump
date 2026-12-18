@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuelFlow</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Splash / loading screen: covers the app while boot() loads + checks data -->
+  <div id="splash" class="splash">
+    <div class="splash-inner">
+      <div class="splash-logo"><img src="logo.webp" alt="Shell" /></div>
+      <div class="splash-name">FuelFlow</div>
+      <div class="splash-tag">Fuel Station Management</div>
+      <div class="splash-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="splash-status" id="splashStatus">Starting up…</div>
+    </div>
+    <div class="splash-credit">Software developed &amp; tested by <b>Asfand Khan</b></div>
+  </div>
+
+  <!-- Login gate: shown after the splash; the app stays hidden until sign-in -->
+  <div id="login" class="login hidden">
+    <form class="login-card" id="loginForm" autocomplete="off">
+      <div class="login-logo"><img src="logo.webp" alt="Shell" /></div>
+      <div class="login-name">FuelFlow</div>
+      <div class="login-sub">Please sign in to continue</div>
+      <label class="login-field"><span>Username</span>
+        <input id="loginUser" type="text" autocomplete="off" placeholder="Username" /></label>
+      <label class="login-field"><span>Password</span>
+        <input id="loginPass" type="password" autocomplete="off" placeholder="Password" /></label>
+      <div class="login-err" id="loginErr"></div>
+      <button class="btn login-btn" id="loginBtn" type="submit">Sign in</button>
+    </form>
+    <div class="login-credit">Software developed &amp; tested by <b>Asfand Khan</b></div>
+  </div>
+
+  <div id="app">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <img class="brand-logo" src="logo.webp" alt="Shell" />
+        </div>
+        <div class="brand-text">
+          <strong>Kamar Mashani</strong>
+          <small>Fuel Station &middot; Shell</small>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-view="dashboard"><i>▦</i>Dashboard</button>
+        <button class="nav-item" data-view="sale"><i>⛽</i>Record Sale</button>
+        <button class="nav-item" data-view="shift"><i>↻</i>Shift Close</button>
+        <button class="nav-item" data-view="tanks"><i>◉</i>Tanks</button>
+        <button class="nav-item" data-view="prices"><i>₨</i>Prices</button>
+        <button class="nav-item" data-view="purchases"><i>⇩</i>Purchases</button>
+        <p class="nav-group">Workshop</p>
+        <button class="nav-item" data-view="svcstation"><i>🚗</i>Service Station</button>
+        <button class="nav-item" data-view="oilchange"><i>🛢</i>Oil Change</button>
+        <button class="nav-item" data-view="tyreshop"><i>🛞</i>Tyre Shop</button>
+        <p class="nav-group">Money</p>
+        <button class="nav-item" data-view="banks"><i>🏦</i>Banks &amp; Cash</button>
+        <button class="nav-item" data-view="credit"><i>👤</i>Credit &amp; Customers</button>
+        <button class="nav-item" data-view="suppliers"><i>🚚</i>Credit &amp; Suppliers</button>
+        <button class="nav-item" data-view="expenses"><i>−</i>Expenses</button>
+        <button class="nav-item" data-view="income"><i>+</i>Other Income</button>
+        <p class="nav-group">Records</p>
+        <button class="nav-item owner-only" data-view="reports"><i>📊</i>Reports</button>
+        <button class="nav-item" data-view="settings"><i>⚙</i>Settings</button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <button class="role-switch" id="roleSwitch" title="Switch between Owner and Employee mode">
+          <span class="role-dot"></span>
+          <span class="role-label" id="roleLabel">Employee mode</span>
+          <span class="role-action" id="roleAction">switch ▸</span>
+        </button>
+        <div class="datapath" id="dataPathLabel">—</div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="title-row">
+            <h1 id="viewTitle">Dashboard</h1>
+            <button class="btn sm ghost" id="dashEyeBtn" hidden title="Hide or show the figures on the dashboard">👁 Hide figures</button>
+            <button class="btn sm ghost" id="testModeBtn" hidden>🧪 Test</button>
+          </div>
+          <span class="muted" id="viewSub"></span>
+        </div>
+        <div class="topbar-right">
+          <button class="sync-chip hidden" id="syncChip" title="Database sync">
+            <span class="sync-ic" id="syncIc">⟳</span>
+            <span class="sync-tx" id="syncTx">Sync</span>
+          </button>
+          <div class="clock" id="clock"></div>
+          <button class="btn ghost" id="saveBtn" title="All changes save automatically">Saved</button>
+          <div id="topbarDatePick"></div>
+        </div>
+      </header>
+
+      <!-- Back-date warning: shown app-wide whenever a previous day is active -->
+      <div id="backdateBar" class="backdate-bar hidden">
+        <span class="bd-dot"></span>
+        <span class="bd-text">You are entering records for <b id="backdateDay">—</b> (a past day).</span>
+        <button class="btn sm" id="backdateExit">Return to today</button>
+      </div>
+
+      <!-- Year-end archive reminder: shown when old years are ready to archive -->
+      <div id="archiveBar" class="backdate-bar archive-bar hidden">
+        <span class="bd-dot"></span>
+        <span class="bd-text" id="archiveText">—</span>
+        <button class="btn sm ghost" id="archiveBarDismiss">Dismiss</button>
+      </div>
+
+      <section class="content" id="content"><!-- views injected here --></section>
+    </main>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast"></div>
+
+  <!-- Modal -->
+  <div id="modalWrap" class="modal-wrap hidden">
+    <div class="modal" id="modal"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

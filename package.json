@@ -1,0 +1,55 @@
+{
+  "name": "kamar-mashani-fs",
+  "productName": "FuelFlow",
+  "version": "1.2.1",
+  "description": "Offline petrol pump management software for Kamar Mashani Fuel Station (Shell brand)",
+  "main": "main.js",
+  "author": "Kamar Mashani F/S",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tools/test-storage.js && node tools/test-sync.js && node tools/test-archive.js && node tools/test-persistence.js && node tools/test-backdate.js",
+    "dist": "node tools/prepare-installer.js && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^42.4.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.kamarmashani.fs",
+    "productName": "FuelFlow",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "build/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerLanguages": [
+        "en_US"
+      ],
+      "installerIcon": "build/icon.ico",
+      "include": "build/installer.nsh"
+    },
+    "artifactName": "FuelFlow Setup ${version}.${ext}"
+  }
+}
